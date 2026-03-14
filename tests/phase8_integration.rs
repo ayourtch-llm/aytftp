@@ -7,7 +7,7 @@ use aytftp::error::TftpResult;
 use aytftp::server::TftpServer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -25,8 +25,8 @@ async fn test_e2e_file_download() {
     let test_content = Arc::new(b"Hello, TFTP Integration Test!".to_vec());
     let content_clone = test_content.clone();
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
-        Ok(content_clone.clone())
+    let get_handler = move |_filename: &str, _block_size: u16| {
+        Ok((*content_clone).clone())
     };
     
     let server = TftpServer::new(addr).with_get_handler(get_handler);
@@ -46,7 +46,7 @@ async fn test_e2e_file_download() {
     
     assert!(downloaded_data.is_ok(), "Download should succeed");
     
-    let downloaded_content = downloaded_data.unwrap();
+    let downloaded_content = downloaded_data.unwrap().unwrap();
     assert_eq!(downloaded_content, *test_content, "Downloaded content should match");
     
     tracing::info!("E2E download successful: {} bytes", downloaded_content.len());
@@ -61,10 +61,10 @@ async fn test_e2e_file_upload() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
     let upload_content = Arc::new(b"Uploaded via TFTP integration test!".to_vec());
-    let received_data = Arc::new(std::sync::Mutex::new(None));
+    let received_data = Arc::new(Mutex::new(None));
     let received_clone = received_data.clone();
     
-    let put_handler: fn(&str, &[u8], u16) -> TftpResult<()> = move |_filename, data, _block_size| {
+    let put_handler = move |_filename: &str, data: &[u8], _block_size: u16| {
         let mut received = received_clone.lock().unwrap();
         *received = Some(data.to_vec());
         Ok(())
@@ -103,7 +103,7 @@ async fn test_multi_file_batch_download() {
     let port = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |filename, _block_size| {
+    let get_handler = move |filename: &str, _block_size: u16| {
         Ok(format!("Batch file: {}", filename).into_bytes())
     };
     
@@ -146,7 +146,7 @@ async fn test_multi_file_batch_upload() {
     let upload_count = Arc::new(AtomicU16::new(0));
     let count_clone = upload_count.clone();
     
-    let put_handler: fn(&str, &[u8], u16) -> TftpResult<()> = move |_filename, _data, _block_size| {
+    let put_handler = move |_filename: &str, _data: &[u8], _block_size: u16| {
         count_clone.fetch_add(1, Ordering::SeqCst);
         Ok(())
     };
@@ -187,8 +187,8 @@ async fn test_large_file_transfer() {
     let large_content = Arc::new(vec![0xAA; 100 * 1024]);
     let content_clone = large_content.clone();
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
-        Ok(content_clone.clone())
+    let get_handler = move |_filename: &str, _block_size: u16| {
+        Ok((*content_clone).clone())
     };
     
     let server = TftpServer::new(addr).with_get_handler(get_handler);
@@ -213,9 +213,9 @@ async fn test_large_file_transfer() {
     
     assert!(result.is_ok(), "Large file download should succeed");
     
-    let downloaded = result.unwrap();
+    let downloaded = result.unwrap().unwrap();
     assert_eq!(downloaded.len(), large_content.len(), "Downloaded size should match");
-    assert_eq!(downloaded, large_content.as_slice(), "Downloaded content should match");
+    assert_eq!(downloaded.as_slice(), large_content.as_slice(), "Downloaded content should match");
     
     tracing::info!(
         "Large file transfer successful: {} KB in {} ms",
@@ -232,11 +232,11 @@ async fn test_binary_file_transfer() {
     let port = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
-    let binary_content: Vec<u8> = (0..256).chain(0..256).collect();
-    let content_clone = binary_content.clone();
+    let binary_content: Vec<u8> = (0..=255).chain(0..=255).collect();
+    let content_clone = Arc::new(binary_content.clone());
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
-        Ok(content_clone.clone())
+    let get_handler = move |_filename: &str, _block_size: u16| {
+        Ok((*content_clone).clone())
     };
     
     let server = TftpServer::new(addr).with_get_handler(get_handler);
@@ -257,7 +257,7 @@ async fn test_binary_file_transfer() {
     
     assert!(result.is_ok(), "Binary file download should succeed");
     
-    let downloaded = result.unwrap();
+    let downloaded = result.unwrap().unwrap();
     assert_eq!(downloaded, binary_content, "Binary content should match exactly");
     
     tracing::info!("Binary file transfer successful: {} bytes", downloaded.len());
@@ -271,11 +271,12 @@ async fn test_special_filename() {
     let port = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
-    let content = Arc::new(b"Special filename test".to_vec());
-    let content_clone = content.clone();
+    let content = b"Special filename test".to_vec();
+    let content_clone = Arc::new(content.clone());
+    let content_ref = content.clone();
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
-        Ok(content_clone.clone())
+    let get_handler = move |_filename: &str, _block_size: u16| {
+        Ok((*content_clone).clone())
     };
     
     let server = TftpServer::new(addr).with_get_handler(get_handler);
@@ -296,8 +297,8 @@ async fn test_special_filename() {
     
     assert!(result.is_ok(), "Special filename download should succeed");
     
-    let downloaded = result.unwrap();
-    assert_eq!(downloaded, *content, "Content should match");
+    let downloaded = result.unwrap().unwrap();
+    assert_eq!(downloaded, content_ref, "Content should match");
     
     tracing::info!("Special filename test successful");
 }
@@ -311,15 +312,16 @@ async fn test_sequential_transfers_with_cleanup() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
     let transfer_count = Arc::new(AtomicU16::new(0));
-    let count_clone = transfer_count.clone();
+    let get_count = transfer_count.clone();
+    let put_count = transfer_count.clone();
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = move |_filename, _block_size| {
-        count_clone.fetch_add(1, Ordering::SeqCst);
+    let get_handler = move |_filename: &str, _block_size: u16| {
+        get_count.fetch_add(1, Ordering::SeqCst);
         Ok(b"test data".to_vec())
     };
     
-    let put_handler: fn(&str, &[u8], u16) -> TftpResult<()> = move |_filename, _data, _block_size| {
-        count_clone.fetch_add(1, Ordering::SeqCst);
+    let put_handler = move |_filename: &str, _data: &[u8], _block_size: u16| {
+        put_count.fetch_add(1, Ordering::SeqCst);
         Ok(())
     };
     
@@ -366,15 +368,21 @@ async fn test_concurrent_server_client_operations() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
     let client_count = Arc::new(AtomicU16::new(0));
-    let count_clone = client_count.clone();
+    let get_count = client_count.clone();
+    let put_count = client_count.clone();
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = move |_filename, _block_size| {
-        count_clone.fetch_add(1, Ordering::SeqCst);
-        Ok(b"client data".to_vec())
+    let get_handler = move |filename: &str, _block_size: u16| {
+        get_count.fetch_add(1, Ordering::SeqCst);
+        // Extract client number from filename like "client_0.txt"
+        if let Some(num) = filename.strip_prefix("client_").and_then(|s| s.strip_suffix(".txt")) {
+            Ok(format!("Client {} data", num).into_bytes())
+        } else {
+            Ok(b"client data".to_vec())
+        }
     };
     
-    let put_handler: fn(&str, &[u8], u16) -> TftpResult<()> = move |_filename, _data, _block_size| {
-        count_clone.fetch_add(1, Ordering::SeqCst);
+    let put_handler = move |_filename: &str, _data: &[u8], _block_size: u16| {
+        put_count.fetch_add(1, Ordering::SeqCst);
         Ok(())
     };
     
@@ -431,7 +439,7 @@ async fn test_realistic_usage_pattern() {
     let port = TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     
-    let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |filename, _block_size| {
+    let get_handler = move |filename: &str, _block_size: u16| {
         match filename {
             "config.ini" => Ok(b"[settings]\nversion=1.0\n".to_vec()),
             "data.csv" => Ok(b"id,name,value\n1,test,100\n".to_vec()),
@@ -455,25 +463,25 @@ async fn test_realistic_usage_pattern() {
     let config = timeout(
         Duration::from_secs(10),
         client.get_file("config.ini")
-    ).await.unwrap();
-    assert_eq!(config, b"[settings]\nversion=1.0\n");
+    ).await.unwrap().unwrap();
+    assert_eq!(config.as_slice(), b"[settings]\nversion=1.0\n");
     
     let data = timeout(
         Duration::from_secs(10),
         client.get_file("data.csv")
-    ).await.unwrap();
-    assert_eq!(data, b"id,name,value\n1,test,100\n");
+    ).await.unwrap().unwrap();
+    assert_eq!(data.as_slice(), b"id,name,value\n1,test,100\n");
     
     let readme = timeout(
         Duration::from_secs(10),
         client.get_file("readme.txt")
-    ).await.unwrap();
-    assert_eq!(readme, b"Welcome to TFTP!\n");
+    ).await.unwrap().unwrap();
+    assert_eq!(readme.as_slice(), b"Welcome to TFTP!\n");
     
     let binary = timeout(
         Duration::from_secs(10),
         client.get_file("binary.dat")
-    ).await.unwrap();
+    ).await.unwrap().unwrap();
     assert_eq!(binary, vec![0x00, 0xFF, 0xAA, 0x55]);
     
     tracing::info!("Realistic usage pattern successful: 4 files");
