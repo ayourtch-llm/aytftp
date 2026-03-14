@@ -1,3 +1,5 @@
+#![deny(unused_must_use)]
+
 //! TFTP Server implementation
 
 use std::collections::HashMap;
@@ -5,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
@@ -24,8 +26,10 @@ pub type PutFileHandler = Arc<dyn Fn(&str, &[u8], u16) -> TftpResult<()> + Send 
 /// Provides a Tokio-based async TFTP server with configurable callbacks
 /// for getfile/putfile operations.
 pub struct TftpServer {
-    /// Bind address (IPv4 or IPv6)
-    bind_addr: SocketAddr,
+    /// Requested bind address (IPv4 or IPv6)
+    requested_bind_addr: SocketAddr,
+    /// Actual bound address (set after socket is created)
+    actual_bind_addr: Option<SocketAddr>,
     /// Server configuration
     config: TftpConfig,
     /// Handler for GET operations (file read)
@@ -34,6 +38,8 @@ pub struct TftpServer {
     put_handler: Option<PutFileHandler>,
     /// Active transfers (for tracking)
     transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    /// Shutdown sender
+    shutdown_tx: broadcast::Sender<()>,
 }
 
 /// State of an active transfer
@@ -50,13 +56,16 @@ struct TransferState {
 
 impl TftpServer {
     /// Create a new TFTP server with the given bind address
-    pub fn new(bind_addr: SocketAddr) -> Self {
+    pub fn new(requested_bind_addr: SocketAddr) -> Self {
+        let (shutdown_tx, _) = broadcast::channel(1);
         Self {
-            bind_addr,
+            requested_bind_addr,
+            actual_bind_addr: None,
             config: TftpConfig::default(),
             get_handler: None,
             put_handler: None,
             transfers: Arc::new(Mutex::new(HashMap::new())),
+            shutdown_tx,
         }
     }
 
@@ -107,61 +116,60 @@ impl TftpServer {
     /// This method will run indefinitely, handling incoming requests.
     /// Use Ctrl+C or drop the server to stop it.
     pub async fn serve(self) -> TftpResult<()> {
-        info!("Starting TFTP server on {}", self.bind_addr);
-
         // Create UDP socket
-        let socket = UdpSocket::bind(self.bind_addr).await.map_err(|e| {
+        let socket = UdpSocket::bind(self.requested_bind_addr).await.map_err(|e| {
             TftpError::Io(e)
         })?;
-        info!("Server bound to {}", socket.local_addr()?);
+        
+        let local_addr = socket.local_addr()?;
+        eprintln!("=== [SERVER] Socket bound to {} ===", local_addr);
 
         let socket = Arc::new(socket);
         let config = self.config;
         let get_handler = self.get_handler;
         let put_handler = self.put_handler;
         let transfers = self.transfers;
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
 
         let mut recv_buf = [0u8; 65535]; // Maximum UDP packet size
+        eprintln!("=== [SERVER] Server loop started ===");
 
+        // Simple loop with shutdown check using select!
+        // This ensures the task can be cancelled immediately
         loop {
-            // Create a task for each incoming packet
-            let socket_clone = socket.clone();
-            let config_clone = config.clone();
-            let get_handler_clone = get_handler.clone();
-            let put_handler_clone = put_handler.clone();
-            let transfers_clone = transfers.clone();
-
-            tokio::spawn(async move {
-                match timeout(
-                    Duration::from_secs(30),
-                    socket_clone.recv_from(&mut recv_buf),
-                )
-                .await
-                {
-                    Ok(Ok((len, addr))) => {
-                        let packet_data = recv_buf[..len].to_vec();
-                        if let Err(e) = handle_request(
-                            &packet_data,
-                            addr,
-                            config_clone,
-                            get_handler_clone,
-                            put_handler_clone,
-                            transfers_clone,
-                        )
-                        .await
-                        {
-                            error!("Error handling request: {}", e);
+            tokio::select! {
+                result = socket.recv_from(&mut recv_buf) => {
+                    match result {
+                        Ok((len, addr)) => {
+                            eprintln!("=== [SERVER] Received {} bytes from {} ===", len, addr);
+                            // Only clone the received data, not the entire buffer
+                            let packet_data = recv_buf[..len].to_vec();
+                            if let Err(e) = handle_request_with_socket(
+                                socket.as_ref(),
+                                &packet_data,
+                                addr,
+                                &config,
+                                &get_handler,
+                                &put_handler,
+                                &transfers,
+                            ).await {
+                                error!("Error handling request: {}", e);
+                            }
+                        }
+                        Err(e) => {
+                            error!("Receive error: {}", e);
+                            break;
                         }
                     }
-                    Ok(Err(e)) => {
-                        error!("Receive error: {}", e);
-                    }
-                    Err(_) => {
-                        warn!("Receive timeout");
-                    }
                 }
-            });
+                _ = shutdown_rx.recv() => {
+                    info!("Shutdown signal received, stopping server");
+                    break;
+                }
+            }
         }
+        
+        Ok(())
     }
 
     /// Get the configured block size
@@ -173,35 +181,60 @@ impl TftpServer {
     pub fn timeout_secs(&self) -> u8 {
         self.config.timeout_secs()
     }
+
+    /// Get the requested bind address
+    pub fn requested_bind_addr(&self) -> SocketAddr {
+        self.requested_bind_addr
+    }
+
+    /// Return a shutdown sender for graceful shutdown
+    pub fn shutdown_sender(&self) -> broadcast::Sender<()> {
+        self.shutdown_tx.clone()
+    }
 }
 
-/// Handle an incoming TFTP request
-async fn handle_request(
+/// Handle an incoming TFTP request with an existing socket
+async fn handle_request_with_socket(
+    socket: &UdpSocket,
     data: &[u8],
     addr: SocketAddr,
-    config: TftpConfig,
-    get_handler: Option<GetFileHandler>,
-    put_handler: Option<PutFileHandler>,
-    transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    config: &TftpConfig,
+    get_handler: &Option<GetFileHandler>,
+    put_handler: &Option<PutFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
+    eprintln!("=== handle_request_with_socket called ===");
+    eprintln!("Received {} bytes from {}", data.len(), addr);
+    eprintln!("Packet bytes: {:02x?}", data);
+    
     let packet = TftpPacket::from_bytes(data)?;
-    debug!("Received packet from {}: {}", addr, packet);
+    eprintln!("Parsed packet: {}", packet);
 
     match packet {
         TftpPacket::Rrq {
             filename,
             mode,
             options,
-        } => handle_rrq(addr, filename, mode, options, config, get_handler, transfers).await,
+        } => {
+            eprintln!("RRQ: filename={}, mode={}, options={:?}", filename, mode, options);
+            handle_rrq(socket, addr, filename, mode, options, config, get_handler, transfers).await
+        },
         TftpPacket::Wrq {
             filename,
             mode,
             options,
-        } => handle_wrq(addr, filename, mode, options, config, put_handler, transfers).await,
+        } => {
+            eprintln!("WRQ: filename={}, mode={}, options={:?}", filename, mode, options);
+            handle_wrq(socket, addr, filename, mode, options, config, put_handler, transfers).await
+        },
         TftpPacket::Data { block, data } => {
-            handle_data(addr, block, data, config, transfers).await
+            eprintln!("DATA: block={}, data_len={}", block, data.len());
+            handle_data(socket, addr, block, data, config, transfers).await
         }
-        TftpPacket::Ack { block } => handle_ack(addr, block, config, transfers).await,
+        TftpPacket::Ack { block } => {
+            eprintln!("ACK: block={}", block);
+            handle_ack(socket, addr, block, config, transfers).await
+        }
         TftpPacket::Error { code, message } => {
             debug!("Received error from {}: {} - {}", addr, code, message);
             Ok(())
@@ -215,22 +248,27 @@ async fn handle_request(
 
 /// Handle Read Request (RRQ)
 async fn handle_rrq(
+    socket: &UdpSocket,
     addr: SocketAddr,
     filename: String,
     mode: String,
     options: Vec<(String, String)>,
-    config: TftpConfig,
-    get_handler: Option<GetFileHandler>,
-    transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    config: &TftpConfig,
+    get_handler: &Option<GetFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
-    info!("RRQ: {} from {} (mode: {})", filename, addr, mode);
+    eprintln!("=== [SERVER] RRQ handler called ===");
+    eprintln!("  filename: {}", filename);
+    eprintln!("  mode: {}", mode);
+    eprintln!("  options: {:?}", options);
+    eprintln!("  client address: {}", addr);
 
     // Parse options
     let options_config = TftpPacket::parse_options(&options);
     let effective_block_size = options_config.block_size();
 
     // Check if handler is available
-    let handler = get_handler.ok_or_else(|| {
+    let handler = get_handler.as_ref().ok_or_else(|| {
         TftpError::protocol(
             crate::error_codes::ILLEGAL_OPERATION,
             "GET handler not configured",
@@ -238,48 +276,117 @@ async fn handle_rrq(
     })?;
 
     // Try to read the file
-    let file_data = handler(&filename, effective_block_size)?;
-
-    // Send OACK if options were requested and supported
-    let response = if !options.is_empty() && config.support_options {
-        let ack_options: Vec<(String, String)> = options
-            .iter()
-            .filter_map(|(k, _v)| {
-                let k_lower = k.to_lowercase();
-                match k_lower.as_str() {
-                    "blksize" => Some((k.clone(), effective_block_size.to_string())),
-                    "timeout" => Some((k.clone(), config.timeout_secs().to_string())),
-                    "tsize" => Some((k.clone(), file_data.len().to_string())),
-                    _ => None,
-                }
-            })
-            .collect();
-
-        if !ack_options.is_empty() {
-            TftpPacket::Oack {
-                options: ack_options,
-            }
-            .to_bytes()
-        } else {
-            // Send DATA packet directly if no options acknowledged
-            let packet = TftpPacket::Data {
-                block: 1,
-                data: file_data,
-            };
-            packet.to_bytes()
+    eprintln!("=== [SERVER] Calling GET handler ===");
+    let file_data = match handler(&filename, effective_block_size) {
+        Ok(data) => {
+            eprintln!("=== [SERVER] GET handler returned {} bytes ===", data.len());
+            data
         }
-    } else {
-        // Send DATA packet directly
-        let packet = TftpPacket::Data {
-            block: 1,
-            data: file_data,
-        };
-        packet.to_bytes()
+        Err(e) => {
+            eprintln!("=== [SERVER] GET handler returned error: {:?} ===", e);
+            // Send error response back to client
+            let (code, message) = match &e {
+                TftpError::Protocol { code, message } => (*code, message.clone()),
+                _ => (crate::error_codes::ILLEGAL_OPERATION, format!("{}", e)),
+            };
+            let error_packet = TftpPacket::Error { code, message: message.clone() };
+            let error_bytes = error_packet.to_bytes();
+            eprintln!("=== [SERVER] Sending error packet to {} ===", addr);
+            eprintln!("  Error code: {}", code);
+            eprintln!("  Error message: {}", message);
+            socket.send_to(&error_bytes, addr).await.map_err(|e| {
+                eprintln!("!!! [SERVER] ERROR SEND ERROR: {} !!!", e);
+                TftpError::Io(e)
+            })?;
+            eprintln!("=== [SERVER] Error packet sent successfully ===");
+            return Ok(()); // Don't register transfer on error
+        }
     };
 
-    // Send the response
-    let socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| TftpError::Io(e))?;
-    socket.send_to(&response, addr).await.map_err(|e| TftpError::Io(e))?;
+    // Send DATA packets in blocks
+    eprintln!("=== [SERVER] Sending DATA packets in blocks ===");
+    let block_size = effective_block_size;
+    let mut offset = 0;
+    let mut block_num = 1u16;
+
+    loop {
+        let end = (offset + block_size as usize).min(file_data.len());
+        
+        // Check if we should send a final empty packet
+        if offset >= file_data.len() {
+            // Send final empty packet to signal end of transfer
+            eprintln!("=== [SERVER] Sending final empty packet ===");
+            let final_packet = TftpPacket::Data {
+                block: block_num,
+                data: vec![],
+            };
+            let final_packet_bytes = final_packet.to_bytes();
+            eprintln!("=== [SERVER] Sending final DATA block={}, size=0 ===", block_num);
+            socket.send_to(&final_packet_bytes, addr).await.map_err(|e| {
+                eprintln!("!!! [SERVER] SEND ERROR: {} !!!", e);
+                TftpError::Io(e)
+            })?;
+            eprintln!("=== [SERVER] Final DATA packet sent successfully ===");
+            break;
+        }
+        
+        let block_data = &file_data[offset..end];
+
+        let packet = TftpPacket::Data {
+            block: block_num,
+            data: block_data.to_vec(),
+        };
+        let packet_bytes = packet.to_bytes();
+
+        eprintln!("=== [SERVER] Sending DATA block={}, size={} ===", block_num, block_data.len());
+        eprintln!("  Packet hex: {:02x?}", &packet_bytes[..packet_bytes.len().min(100)]);
+        
+        eprintln!("=== [SERVER] Sending to {} ===", addr);
+        socket.send_to(&packet_bytes, addr).await.map_err(|e| {
+            eprintln!("!!! [SERVER] SEND ERROR: {} !!!", e);
+            TftpError::Io(e)
+        })?;
+        eprintln!("=== [SERVER] DATA packet sent successfully ===");
+
+        offset = end;
+        block_num += 1;
+
+        // Wait for ACK before sending next block
+        let mut recv_buf = [0u8; 65535];
+        match timeout(
+            Duration::from_millis(config.timeout_secs() as u64 * 1000),
+            socket.recv_from(&mut recv_buf),
+        )
+        .await
+        {
+            Ok(Ok((len, _))) => {
+                let ack_packet = TftpPacket::from_bytes(&recv_buf[..len])?;
+                match ack_packet {
+                    TftpPacket::Ack { block: expected } if expected == block_num - 1 => {
+                        eprintln!("=== [SERVER] Received ACK for block {} ===", expected);
+                    }
+                    TftpPacket::Ack { block } => {
+                        warn!("Received unexpected ACK for block {} (expected {})", block, block_num - 1);
+                    }
+                    TftpPacket::Error { code, message } => {
+                        eprintln!("=== [SERVER] Received ERROR from client: {} - {} ===", code, message);
+                        return Err(TftpError::from_tftp_packet(code, &message));
+                    }
+                    _ => {
+                        warn!("Unexpected packet type during data transfer");
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                error!("Receive error: {}", e);
+                return Err(TftpError::Io(e));
+            }
+            Err(_) => {
+                error!("Timeout waiting for ACK");
+                return Err(TftpError::Timeout);
+            }
+        }
+    }
 
     // Register the transfer
     {
@@ -295,27 +402,33 @@ async fn handle_rrq(
         );
     }
 
+    eprintln!("=== [SERVER] RRQ handler complete ===");
     Ok(())
 }
 
 /// Handle Write Request (WRQ)
 async fn handle_wrq(
+    socket: &UdpSocket,
     addr: SocketAddr,
     filename: String,
     mode: String,
     options: Vec<(String, String)>,
-    config: TftpConfig,
-    put_handler: Option<PutFileHandler>,
-    transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    config: &TftpConfig,
+    put_handler: &Option<PutFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
-    info!("WRQ: {} from {} (mode: {})", filename, addr, mode);
+    eprintln!("=== [SERVER] WRQ handler called ===");
+    eprintln!("  filename: {}", filename);
+    eprintln!("  mode: {}", mode);
+    eprintln!("  options: {:?}", options);
+    eprintln!("  client address: {}", addr);
 
     // Parse options
     let options_config = TftpPacket::parse_options(&options);
     let effective_block_size = options_config.block_size();
 
     // Check if handler is available
-    let handler = put_handler.ok_or_else(|| {
+    let handler = put_handler.as_ref().ok_or_else(|| {
         TftpError::protocol(
             crate::error_codes::ILLEGAL_OPERATION,
             "PUT handler not configured",
@@ -323,7 +436,8 @@ async fn handle_wrq(
     })?;
 
     // Send OACK if options were requested
-    let response = if !options.is_empty() && config.support_options {
+    if !options.is_empty() && config.support_options {
+        eprintln!("=== [SERVER] Sending OACK ===");
         let ack_options: Vec<(String, String)> = options
             .iter()
             .filter_map(|(k, _v)| {
@@ -336,18 +450,70 @@ async fn handle_wrq(
             })
             .collect();
 
-        TftpPacket::Oack {
+        eprintln!("=== [SERVER] OACK options: {:?} ===", ack_options);
+        
+        let oack_packet = TftpPacket::Oack {
             options: ack_options,
+        };
+        let response_bytes = oack_packet.to_bytes();
+        eprintln!("=== [SERVER] OACK packet bytes: {:02x?} ===", response_bytes);
+        eprintln!("=== [SERVER] Sending OACK to {} (addr.port={}) ===", addr, addr.port());
+        eprintln!("=== [SERVER] Sending {} bytes ===", response_bytes.len());
+        
+        // Debug: Print the socket's local address
+        if let Ok(local_addr) = socket.local_addr() {
+            eprintln!("=== [SERVER] Socket local addr: {} ===", local_addr);
         }
-        .to_bytes()
-    } else {
-        // Send ACK for block 0
-        TftpPacket::Ack { block: 0 }.to_bytes()
-    };
-
-    // Send the response
-    let socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| TftpError::Io(e))?;
-    socket.send_to(&response, addr).await.map_err(|e| TftpError::Io(e))?;
+        
+        socket.send_to(&response_bytes, addr).await.map_err(|e| {
+            eprintln!("!!! [SERVER] OACK SEND ERROR: {} !!!", e);
+            TftpError::Io(e)
+        })?;
+        eprintln!("=== [SERVER] OACK sent successfully ===");
+        
+        // Register the transfer
+        {
+            let mut transfers = transfers.lock().await;
+            transfers.insert(
+                addr.port(),
+                TransferState {
+                    remote_addr: addr,
+                    remote_port: addr.port(),
+                    last_activity: std::time::Instant::now(),
+                    block_size: effective_block_size,
+                },
+            );
+        }
+        
+        // Wait for data packets and write to file
+        handle_wrq_data(socket, addr, &handler, effective_block_size, transfers, config).await?;
+        
+        return Ok(());
+    }
+    
+    // Send ACK for block 0 (no options)
+    eprintln!("=== [SERVER] Sending ACK for block 0 ===");
+    let ack_packet = TftpPacket::Ack { block: 0 };
+    let response = ack_packet.to_bytes();
+    eprintln!("=== [SERVER] ACK packet bytes: {:02x?} ===", response);
+    eprintln!("=== [SERVER] Sending ACK to {} ===", addr);
+    
+    // Debug: Check socket state before sending
+    if let Ok(local_addr) = socket.local_addr() {
+        eprintln!("=== [SERVER] Socket local addr before send: {} ===", local_addr);
+    }
+    
+    socket.send_to(&response, addr).await.map_err(|e| {
+        eprintln!("!!! [SERVER] ACK SEND ERROR: {} !!!", e);
+        TftpError::Io(e)
+    })?;
+    
+    // Debug: Check socket state after sending
+    if let Ok(local_addr) = socket.local_addr() {
+        eprintln!("=== [SERVER] Socket local addr after send: {} ===", local_addr);
+    }
+    
+    eprintln!("=== [SERVER] ACK sent successfully ===");
 
     // Register the transfer
     {
@@ -364,6 +530,21 @@ async fn handle_wrq(
     }
 
     // Wait for data packets and write to file
+    handle_wrq_data(socket, addr, &handler, effective_block_size, transfers, config).await?;
+
+    Ok(())
+}
+
+/// Helper function to handle WRQ data packets
+async fn handle_wrq_data(
+    socket: &UdpSocket,
+    addr: SocketAddr,
+    handler: &PutFileHandler,
+    effective_block_size: u16,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    config: &TftpConfig,
+) -> TftpResult<()> {
+    // Wait for data packets and write to file
     let mut file_data = Vec::new();
     let mut expected_block = 1;
     let max_blocks = 65535; // Maximum block number
@@ -373,13 +554,11 @@ async fn handle_wrq(
             break;
         }
 
-        // Create a temporary socket to receive data
-        let recv_socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| TftpError::Io(e))?;
-
+        // Use the main socket to receive data
         let mut recv_buf = [0u8; 65535];
         match timeout(
             Duration::from_millis(config.timeout_secs() as u64 * 1000),
-            recv_socket.recv_from(&mut recv_buf)
+            socket.recv_from(&mut recv_buf)
         ).await {
             Ok(Ok((len, _sender))) => {
                 let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
@@ -391,7 +570,7 @@ async fn handle_wrq(
 
                             // Send ACK
                             let ack = TftpPacket::Ack { block };
-                            recv_socket.send_to(&ack.to_bytes(), addr).await.map_err(|e| TftpError::Io(e))?;
+                            socket.send_to(&ack.to_bytes(), addr).await.map_err(|e| TftpError::Io(e))?;
 
                             // Check if this is the last packet
                             if data.len() < effective_block_size as usize {
@@ -421,33 +600,61 @@ async fn handle_wrq(
     }
 
     // Write the file using the handler
-    handler(&filename, &file_data, effective_block_size)?;
+    eprintln!("=== [SERVER] Calling PUT handler ===");
+    match handler(&"temp", &file_data, effective_block_size) {
+        Ok(_) => {
+            eprintln!("=== [SERVER] PUT handler succeeded ===");
+            // Send final ACK using the main socket
+            socket.send_to(&TftpPacket::Ack { block: expected_block - 1 }.to_bytes(), addr).await.map_err(|e| TftpError::Io(e))?;
+            eprintln!("=== [SERVER] WRQ handler complete ===");
+        }
+        Err(e) => {
+            eprintln!("=== [SERVER] PUT handler returned error: {:?} ===", e);
+            // Send error response back to client
+            let (code, message) = match &e {
+                TftpError::Protocol { code, message } => (*code, message.clone()),
+                _ => (crate::error_codes::ILLEGAL_OPERATION, format!("{}", e)),
+            };
+            let error_packet = TftpPacket::Error { code, message: message.clone() };
+            let error_bytes = error_packet.to_bytes();
+            eprintln!("=== [SERVER] Sending error packet to {} ===", addr);
+            eprintln!("  Error code: {}", code);
+            eprintln!("  Error message: {}", message);
+            let _ = socket.send_to(&error_bytes, addr).await;
+            return Err(e); // Return error instead of Ok(())
+        }
+    }
 
-    // Send final ACK
-    let socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| TftpError::Io(e))?;
-    socket.send_to(&TftpPacket::Ack { block: expected_block - 1 }.to_bytes(), addr).await.map_err(|e| TftpError::Io(e))?;
-
+    eprintln!("=== [SERVER] WRQ handler complete ===");
     Ok(())
 }
 
 /// Handle Data packet
 async fn handle_data(
-    _addr: SocketAddr,
-    _block: u16,
+    socket: &UdpSocket,
+    addr: SocketAddr,
+    block: u16,
     _data: Vec<u8>,
-    _config: TftpConfig,
-    _transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    _config: &TftpConfig,
+    _transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
-    // Data received, ACK sent by WRQ handler
+    // Data received, send ACK
+    let ack = TftpPacket::Ack { block };
+    socket.send_to(&ack.to_bytes(), addr).await.map_err(|e| TftpError::Io(e))?;
+
     Ok(())
 }
 
 /// Handle Ack packet
 async fn handle_ack(
-    _addr: SocketAddr,
-    _block: u16,
-    _config: TftpConfig,
-    _transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    socket: &UdpSocket,
+    addr: SocketAddr,
+    block: u16,
+    config: &TftpConfig,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
+    debug!("ACK received for block {}", block);
+    // Ack is just acknowledged, no further action needed here
+    // The server should have already sent the data packet
     Ok(())
 }

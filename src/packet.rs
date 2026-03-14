@@ -92,8 +92,10 @@ impl TftpPacket {
                 buf.extend_from_slice(data);
             }
             TftpPacket::Ack { block } => {
+                eprintln!("=== [PACKET] Serializing ACK block={} ===", block);
                 buf.put_u16(opcode::ACK);
                 buf.put_u16(*block);
+                eprintln!("=== [PACKET] ACK bytes: {:02x?} ===", &buf[buf.len()-4..]);
             }
             TftpPacket::Error { code, message } => {
                 buf.put_u16(opcode::ERROR);
@@ -116,12 +118,20 @@ impl TftpPacket {
 
     /// Deserialize a packet from bytes
     pub fn from_bytes(data: &[u8]) -> TftpResult<Self> {
+        eprintln!("=== PACKET PARSING ===");
+        eprintln!("Data length: {}", data.len());
+        eprintln!("Data bytes: {:02x?}", data);
+        
         if data.len() < 2 {
             return Err(TftpError::InvalidPacket("Packet too short".to_string()));
         }
 
-        let mut buf = BytesMut::from(data);
-        let opcode = buf.get_u16();
+        // Skip the 2-byte opcode
+        let rest = &data[2..];
+        let opcode = u16::from_be_bytes([data[0], data[1]]);
+        eprintln!("Opcode: {} (0x{:04x})", opcode, opcode);
+
+        let mut buf = BytesMut::from(&data[2..]);
 
         match opcode {
             opcode::RRQ => {
@@ -143,17 +153,32 @@ impl TftpPacket {
                 })
             }
             opcode::WRQ => {
+                eprintln!("=== [PACKET] Parsing WRQ... ===");
                 let (filename, mut rest) = get_string(&buf)?;
+                eprintln!("=== [PACKET] filename: {} ===", filename);
                 let (mode, mut rest) = get_string(&rest)?;
+                eprintln!("=== [PACKET] mode: {} ===", mode);
                 let mut options = Vec::new();
 
+                let mut iteration = 0;
                 while !rest.is_empty() {
+                    iteration += 1;
+                    eprintln!("=== [PACKET] Option iteration {} ===", iteration);
+                    eprintln!("  rest: {:02x?}", &rest[..rest.len().min(50)]);
                     let (key, remaining) = get_string(&rest)?;
-                    let (value, _) = get_string(&remaining)?;
+                    eprintln!("  key: {}", key);
+                    if key.is_empty() {
+                        eprintln!("=== [PACKET] Empty key, breaking ===");
+                        break;
+                    }
+                    let (value, remaining2) = get_string(&remaining)?;
+                    eprintln!("  value: {}", value);
+                    eprintln!("  remaining2: {:02x?}", &remaining2[..remaining2.len().min(30)]);
                     options.push((key, value));
-                    rest = remaining;
+                    rest = remaining2;
                 }
 
+                eprintln!("=== [PACKET] WRQ parsed: filename={}, mode={}, options={:?} ===", filename, mode, options);
                 Ok(TftpPacket::Wrq {
                     filename,
                     mode,
@@ -161,7 +186,7 @@ impl TftpPacket {
                 })
             }
             opcode::DATA => {
-                if buf.len() < 4 {
+                if data.len() < 4 {
                     return Err(TftpError::InvalidPacket("DATA packet too short".to_string()));
                 }
                 let block = buf.get_u16();
@@ -176,27 +201,31 @@ impl TftpPacket {
                 Ok(TftpPacket::Ack { block })
             }
             opcode::ERROR => {
+                let mut buf = BytesMut::from(&buf[..]);
+                let code = buf.get_u16();
                 let (message, _) = get_string(&buf)?;
                 Ok(TftpPacket::Error {
-                    code: opcode,
+                    code,
                     message,
                 })
             }
             opcode::OACK => {
+                eprintln!("=== [PACKET] Parsing OACK... ===");
                 let mut options = Vec::new();
                 let mut remaining = &buf[..];
                 loop {
                     let (key, rest) = get_string(remaining)?;
+                    eprintln!("  OACK key: '{}'", key);
                     if key.is_empty() {
+                        eprintln!("=== [PACKET] OACK empty key, breaking ===");
                         break;
                     }
                     let (value, rest) = get_string(&rest)?;
-                    if value.is_empty() {
-                        break;
-                    }
+                    eprintln!("  OACK value: '{}'", value);
                     options.push((key, value));
                     remaining = rest;
                 }
+                eprintln!("=== [PACKET] OACK parsed: {:?} ===", options);
                 Ok(TftpPacket::Oack { options })
             }
             _ => Err(TftpError::InvalidPacket(format!("Unknown opcode: {}", opcode))),
