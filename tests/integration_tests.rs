@@ -3,6 +3,7 @@
 //! TFTP Integration Tests - Comprehensive RFC Coverage
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU16, Ordering};
 use tokio::sync::broadcast;
 use tokio::time::{timeout, Duration};
 
@@ -10,6 +11,9 @@ use aytftp::client::TftpClient;
 use aytftp::server::TftpServer;
 use aytftp::{TftpError, TftpResult};
 use aytftp::error_codes;
+
+// Atomic counter for unique test ports
+static TEST_PORT_COUNTER: AtomicU16 = AtomicU16::new(18000);
 
 // Helper function to start a server and return its address
 async fn start_test_server(
@@ -40,8 +44,10 @@ async fn start_test_server(
     (actual_addr, handle, shutdown_tx)
 }
 
-// Use a fixed port for all tests to ensure they don't conflict
-const TEST_PORT: u16 = 18000;
+// Helper to get a unique port for each test
+fn get_unique_port() -> u16 {
+    TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst)
+}
 
 // ============================================================================
 // RFC 1350 - TFTP Protocol (Revision 2) Tests
@@ -49,7 +55,8 @@ const TEST_PORT: u16 = 18000;
 
 #[tokio::test]
 async fn test_netascii_mode_transfer() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
         // Simulate netascii mode transfer
@@ -85,7 +92,8 @@ async fn test_netascii_mode_transfer() {
 async fn test_octet_mode_transfer() {
     eprintln!("=== [TEST] Starting test_octet_mode_transfer ===");
     
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
         eprintln!("=== [HANDLER] get_handler called ===");
@@ -134,7 +142,8 @@ async fn test_octet_mode_transfer() {
 
 #[tokio::test]
 async fn test_file_not_found_error() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
         Err(TftpError::protocol(
@@ -175,7 +184,8 @@ async fn test_file_not_found_error() {
 
 #[tokio::test]
 async fn test_access_violation_error() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
         Err(TftpError::protocol(
@@ -216,7 +226,8 @@ async fn test_access_violation_error() {
 
 #[tokio::test]
 async fn test_disk_full_error() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| Ok(vec![1, 2, 3]);
     
@@ -257,7 +268,8 @@ async fn test_disk_full_error() {
 
 #[tokio::test]
 async fn test_final_packet_less_than_blocksize() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, block_size| {
         // Return data that is exactly one block + 1 byte (final packet < blocksize)
@@ -292,7 +304,8 @@ async fn test_final_packet_less_than_blocksize() {
 
 #[tokio::test]
 async fn test_exact_multiple_blocks_with_empty_final() {
-    let bind_addr: SocketAddr = format!("127.0.0.1:{}", TEST_PORT).parse().unwrap();
+    let port = get_unique_port();
+    let bind_addr: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
     
     let get_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, block_size| {
         // Return data that is exactly multiple of blocksize (2 blocks)
