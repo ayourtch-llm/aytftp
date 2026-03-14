@@ -275,6 +275,21 @@ async fn handle_rrq(
         )
     })?;
 
+    // If client requested options and we support them, send OACK
+    if config.support_options && !options.is_empty() {
+        eprintln!("=== [SERVER] Sending OACK with negotiated options ===");
+        let oack_options = vec![
+            ("blksize".to_string(), effective_block_size.to_string()),
+        ];
+        let oack = TftpPacket::Oack { options: oack_options };
+        let oack_bytes = oack.to_bytes();
+        socket.send_to(&oack_bytes, addr).await.map_err(|e| {
+            eprintln!("!!! [SERVER] OACK SEND ERROR: {} !!!", e);
+            TftpError::Io(e)
+        })?;
+        eprintln!("=== [SERVER] OACK sent successfully ===");
+    }
+
     // Try to read the file
     eprintln!("=== [SERVER] Calling GET handler ===");
     let file_data = match handler(&filename, effective_block_size) {

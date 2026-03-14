@@ -68,8 +68,14 @@ impl TftpClient {
         // Initialize socket if not already done
         let socket = self.get_socket().await?;
 
-        // Disable option negotiation for simpler testing
-        let options: Vec<(String, String)> = vec![];
+        // Prepare options for negotiation
+        let options = if self.config.support_options {
+            vec![
+                ("blksize".to_string(), self.config.block_size().to_string()),
+            ]
+        } else {
+            vec![]
+        };
 
         let request = TftpPacket::Rrq {
             filename: filename.to_string(),
@@ -87,6 +93,7 @@ impl TftpClient {
         // Buffers for receiving
         let mut recv_buf = [0u8; 65535];
         let mut file_data = Vec::new();
+        let mut effective_block_size = self.config.block_size();
 
         eprintln!("=== [CLIENT] Sending RRQ request ===");
         eprintln!("  Request bytes: {:02x?}", &request_bytes[..request_bytes.len().min(100)]);
@@ -103,6 +110,50 @@ impl TftpClient {
             socket.send_to(&request_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
             eprintln!("=== [CLIENT] RRQ sent successfully ===");
             break; // Only send once
+        }
+
+        // Handle OACK if options are supported
+        if self.config.support_options && !options.is_empty() {
+            eprintln!("=== [CLIENT] Waiting for OACK ===");
+            match timeout(
+                Duration::from_millis(self.config.timeout_secs() as u64 * 1000),
+                socket.recv_from(&mut recv_buf),
+            )
+            .await
+            {
+                Ok(Ok((len, _))) => {
+                    eprintln!("=== [CLIENT] Received {} bytes ===", len);
+                    eprintln!("  Packet hex: {:02x?}", &recv_buf[..len.min(100)]);
+                    
+                    let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
+                    eprintln!("=== [CLIENT] Parsed packet: {:?} ===", packet);
+                    
+                    if let TftpPacket::Oack { options: ack_options } = packet {
+                        eprintln!("=== [CLIENT] Received OACK: {:?} ===", ack_options);
+                        
+                        // Parse acknowledged options
+                        for (key, value) in &ack_options {
+                            let k_lower = key.to_lowercase();
+                            if k_lower == "blksize" {
+                                if let Ok(bs) = value.parse::<u16>() {
+                                    effective_block_size = bs;
+                                    eprintln!("=== [CLIENT] Negotiated block size: {} ===", effective_block_size);
+                                }
+                            }
+                        }
+                    } else {
+                        eprintln!("=== [CLIENT] Expected OACK, got {:?} ===", packet);
+                    }
+                }
+                Ok(Err(e)) => {
+                    eprintln!("=== [CLIENT] Receive error during OACK: {} ===", e);
+                    return Err(e.into());
+                }
+                Err(_) => {
+                    eprintln!("=== [CLIENT] Timeout waiting for OACK, continuing with default ===");
+                    // No OACK received, continue with default block size
+                }
+            }
         }
 
         // Loop to receive all DATA packets
@@ -320,13 +371,13 @@ impl TftpClient {
         &self,
         socket: &UdpSocket,
         data: &[u8],
-        block_size: u16,
+        mut effective_block_size: u16,
         mut current_block: u16,
     ) -> TftpResult<()> {
         let mut offset = 0;
 
         while offset < data.len() {
-            let end = (offset + block_size as usize).min(data.len());
+            let end = (offset + effective_block_size as usize).min(data.len());
             let block_data = &data[offset..end];
 
             let packet = TftpPacket::Data {
