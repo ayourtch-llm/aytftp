@@ -1,0 +1,20 @@
+[package]
+name = "aytftp"
+version = "0.1.0"
+edition = "2021"
+description = "A Tokio-based TFTP (Trivial File Transfer Protocol) library with IPv4/IPv6 support"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/example/aytftp"
+keywords = ["tftp", "udp", "network", "file-transfer", "tokio"]
+categories = ["network-programming", "file-systems"]
+
+[dependencies]
+tokio = { version = "1.0", features = ["full"] }
+thiserror = "1.0"
+bytes = "1.0"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio-test = "0.4"
+tracing-subscriber = "0.3"

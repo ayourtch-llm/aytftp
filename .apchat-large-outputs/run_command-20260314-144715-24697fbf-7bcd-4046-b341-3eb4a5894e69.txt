@@ -1,0 +1,627 @@
+Command: cargo build 2>&1
+Exit code: 101
+STDOUT:
+    Updating crates.io index
+     Locking 41 packages to latest compatible versions
+      Adding thiserror v1.0.69 (available: v2.0.18)
+   Compiling proc-macro2 v1.0.106
+   Compiling libc v0.2.183
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.45
+   Compiling parking_lot_core v0.9.12
+   Compiling scopeguard v1.2.0
+   Compiling cfg-if v1.0.4
+   Compiling smallvec v1.15.1
+   Compiling once_cell v1.21.4
+   Compiling thiserror v1.0.69
+   Compiling lock_api v0.4.14
+   Compiling pin-project-lite v0.2.17
+   Compiling bytes v1.11.1
+   Compiling tracing-core v0.1.36
+   Compiling syn v2.0.117
+   Compiling errno v0.3.14
+   Compiling socket2 v0.6.3
+   Compiling mio v1.1.1
+   Compiling signal-hook-registry v1.4.8
+   Compiling parking_lot v0.12.5
+   Compiling tokio-macros v2.6.1
+   Compiling thiserror-impl v1.0.69
+   Compiling tracing-attributes v0.1.31
+   Compiling tokio v1.50.0
+   Compiling tracing v0.1.44
+   Compiling aytftp v0.1.0 (/Users/ayourtch/rust/aytftp)
+error: cannot derive From because another variant has the same source type
+  --> src/error.rs:17:10
+   |
+17 |     Send(#[from] std::io::Error),
+   |          ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0412]: cannot find type `TftpConfig` in this scope
+   --> src/packet.rs:194:59
+    |
+194 |     pub fn parse_options(options: &[(String, String)]) -> TftpConfig {
+    |                                                           ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this struct through its public re-export
+    |
+  3 + use crate::TftpConfig;
+    |
+
+error[E0433]: failed to resolve: use of undeclared type `TftpConfig`
+   --> src/packet.rs:195:26
+    |
+195 |         let mut config = TftpConfig::default();
+    |                          ^^^^^^^^^^ use of undeclared type `TftpConfig`
+    |
+help: consider importing this struct through its public re-export
+    |
+  3 + use crate::TftpConfig;
+    |
+
+warning: unused import: `MissedTickBehavior`
+ --> src/server.rs:9:28
+  |
+9 | use tokio::time::{timeout, MissedTickBehavior};
+  |                            ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::opcode`
+  --> src/server.rs:14:5
+   |
+14 | use crate::opcode;
+   |     ^^^^^^^^^^^^^
+
+warning: unused import: `MissedTickBehavior`
+ --> src/client.rs:6:28
+  |
+6 | use tokio::time::{timeout, MissedTickBehavior};
+  |                            ^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::opcode`
+  --> src/client.rs:11:5
+   |
+11 | use crate::opcode;
+   |     ^^^^^^^^^^^^^
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:114:59
+    |
+114 |         let socket = UdpSocket::bind(self.bind_addr).await?;
+    |                      -------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                      |
+    |                      this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:115:56
+    |
+115 |         info!("Server bound to {}", socket.local_addr()?);
+    |                                            ------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                                            |
+    |                                            this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:280:52
+    |
+280 |     let socket = UdpSocket::bind("0.0.0.0:0").await?;
+    |                  ----------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                  |
+    |                  this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:281:42
+    |
+281 |     socket.send_to(&response, addr).await?;
+    |     -------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |     |
+    |     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:348:52
+    |
+348 |     let socket = UdpSocket::bind("0.0.0.0:0").await?;
+    |                  ----------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                  |
+    |                  this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:349:42
+    |
+349 |     socket.send_to(&response, addr).await?;
+    |     -------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |     |
+    |     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:376:61
+    |
+376 |         let recv_socket = UdpSocket::bind("0.0.0.0:0").await?;
+    |                           ----------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                           |
+    |                           this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0599]: no method named `set_read_timeout` found for struct `tokio::net::UdpSocket` in the current scope
+   --> src/server.rs:377:21
+    |
+377 |         recv_socket.set_read_timeout(Some(Duration::from_millis(config.timeout_secs() as u64 * 1000)))?;
+    |                     ^^^^^^^^^^^^^^^^ method not found in `tokio::net::UdpSocket`
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:391:77
+    |
+391 | ...                   recv_socket.send_to(&ack.to_bytes(), addr).await?;
+    |                       ------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                       |
+    |                       this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:420:52
+    |
+420 |     let socket = UdpSocket::bind("0.0.0.0:0").await?;
+    |                  ----------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                  |
+    |                  this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:421:90
+    |
+421 |     socket.send_to(&TftpPacket::Ack { block: expected_block - 1 }.to_bytes(), addr).await?;
+    |     -------------------------------------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |     |
+    |     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:438:52
+    |
+438 |     let socket = UdpSocket::bind("0.0.0.0:0").await?;
+    |                  ----------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                  |
+    |                  this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/server.rs:439:48
+    |
+439 |     socket.send_to(&ack.to_bytes(), addr).await?;
+    |     -------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |     |
+    |     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+warning: unused variable: `config`
+   --> src/server.rs:448:5
+    |
+448 |     config: TftpConfig,
+    |     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_config`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+  --> src/client.rs:90:67
+   |
+90 |             socket.send_to(&request_bytes, self.server_addr).await?;
+   |             ------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+   |             |
+   |             this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+   |
+note: `TftpError` needs to implement `From<std::io::Error>`
+  --> src/error.rs:10:1
+   |
+10 | pub enum TftpError {
+   | ^^^^^^^^^^^^^^^^^^
+   = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:100:53
+    |
+100 |                     socket.recv_from(response).await?;
+    |                     --------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                     |
+    |                     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:122:84
+    |
+122 | ...                   socket.send_to(&ack.to_bytes(), self.server_addr).await?;
+    |                       -------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                       |
+    |                       this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0308]: mismatched types
+   --> src/client.rs:125:47
+    |
+125 | ...                   self.receive_data(socket, effective_block_size, 1).await
+    |                            ------------ ^^^^^^ expected `&UdpSocket`, found `UdpSocket`
+    |                            |
+    |                            arguments to this method are incorrect
+    |
+note: method defined here
+   --> src/client.rs:259:14
+    |
+259 |     async fn receive_data(
+    |              ^^^^^^^^^^^^
+260 |         &self,
+261 |         socket: &UdpSocket,
+    |         ------------------
+help: consider borrowing here
+    |
+125 |                             self.receive_data(&socket, effective_block_size, 1).await
+    |                                               +
+
+error[E0277]: the trait bound `TftpError: From<std::io::Error>` is not satisfied
+   --> src/client.rs:143:34
+    |
+143 |                     return Err(e.into());
+    |                                  ^^^^ unsatisfied trait bound
+    |
+help: the trait `From<std::io::Error>` is not implemented for `TftpError`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: required for `std::io::Error` to implement `Into<TftpError>`
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:186:67
+    |
+186 |             socket.send_to(&request_bytes, self.server_addr).await?;
+    |             ------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |             |
+    |             this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:196:53
+    |
+196 |                     socket.recv_from(response).await?;
+    |                     --------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                     |
+    |                     this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0308]: mismatched types
+   --> src/client.rs:216:44
+    |
+216 | ...                   self.send_data(socket, data, effective_block_size, 1).await?;
+    |                            --------- ^^^^^^ expected `&UdpSocket`, found `UdpSocket`
+    |                            |
+    |                            arguments to this method are incorrect
+    |
+note: method defined here
+   --> src/client.rs:321:14
+    |
+321 |     async fn send_data(
+    |              ^^^^^^^^^
+322 |         &self,
+323 |         socket: &UdpSocket,
+    |         ------------------
+help: consider borrowing here
+    |
+216 |                             self.send_data(&socket, data, effective_block_size, 1).await?;
+    |                                            +
+
+error[E0308]: mismatched types
+   --> src/client.rs:221:44
+    |
+221 | ...                   self.send_data(socket, data, self.config.block_size(), 1).await?;
+    |                            --------- ^^^^^^ expected `&UdpSocket`, found `UdpSocket`
+    |                            |
+    |                            arguments to this method are incorrect
+    |
+note: method defined here
+   --> src/client.rs:321:14
+    |
+321 |     async fn send_data(
+    |              ^^^^^^^^^
+322 |         &self,
+323 |         socket: &UdpSocket,
+    |         ------------------
+help: consider borrowing here
+    |
+221 |                             self.send_data(&socket, data, self.config.block_size(), 1).await?;
+    |                                            +
+
+error[E0277]: the trait bound `TftpError: From<std::io::Error>` is not satisfied
+   --> src/client.rs:236:34
+    |
+236 |                     return Err(e.into());
+    |                                  ^^^^ unsatisfied trait bound
+    |
+help: the trait `From<std::io::Error>` is not implemented for `TftpError`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: required for `std::io::Error` to implement `Into<TftpError>`
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:286:88
+    |
+286 | ...                   socket.send_to(&ack.to_bytes(), self.server_addr).await?;
+    |                       -------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                       |
+    |                       this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:296:88
+    |
+296 | ...                   socket.send_to(&ack.to_bytes(), self.server_addr).await?;
+    |                       -------------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                       |
+    |                       this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: the trait bound `TftpError: From<std::io::Error>` is not satisfied
+   --> src/client.rs:309:34
+    |
+309 |                     return Err(e.into());
+    |                                  ^^^^ unsatisfied trait bound
+    |
+help: the trait `From<std::io::Error>` is not implemented for `TftpError`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: required for `std::io::Error` to implement `Into<TftpError>`
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:345:70
+    |
+345 |                 socket.send_to(&packet_bytes, self.server_addr).await?;
+    |                 -----------------------------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                 |
+    |                 this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `?` couldn't convert the error to `TftpError`
+   --> src/client.rs:355:74
+    |
+355 |                         let actual_len = socket.recv_from(&mut buf).await?;
+    |                                          --------------------------------^ the trait `From<std::io::Error>` is not implemented for `TftpError`
+    |                                          |
+    |                                          this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+    |
+note: `TftpError` needs to implement `From<std::io::Error>`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: the type `[u8]` cannot be indexed by `RangeTo<(usize, std::net::SocketAddr)>`
+   --> src/client.rs:356:66
+    |
+356 |                         let packet = TftpPacket::from_bytes(&buf[..actual_len])?;
+    |                                                                  ^^^^^^^^^^^^ slice indices are of type `usize` or ranges of `usize`
+    |
+    = help: the trait `SliceIndex<[u8]>` is not implemented for `RangeTo<(usize, std::net::SocketAddr)>`
+    = help: the following other types implement trait `SliceIndex<T>`:
+              `RangeTo<usize>` implements `SliceIndex<ByteStr>`
+              `RangeTo<usize>` implements `SliceIndex<[T]>`
+              `RangeTo<usize>` implements `SliceIndex<str>`
+    = note: required for `[u8]` to implement `Index<RangeTo<(usize, std::net::SocketAddr)>>`
+    = note: 1 redundant requirement hidden
+    = note: required for `[u8; 65535]` to implement `Index<RangeTo<(usize, std::net::SocketAddr)>>`
+
+error[E0277]: the trait bound `TftpError: From<std::io::Error>` is not satisfied
+   --> src/client.rs:375:38
+    |
+375 |                         return Err(e.into());
+    |                                      ^^^^ unsatisfied trait bound
+    |
+help: the trait `From<std::io::Error>` is not implemented for `TftpError`
+   --> src/error.rs:10:1
+    |
+ 10 | pub enum TftpError {
+    | ^^^^^^^^^^^^^^^^^^
+    = note: required for `std::io::Error` to implement `Into<TftpError>`
+
+error[E0596]: cannot borrow `rest` as mutable, as it is not declared as mutable
+   --> src/packet.rs:126:47
+    |
+126 |                 let (mode, rest) = get_string(&mut rest)?;
+    |                                               ^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+125 |                 let (filename, mut rest) = get_string(&mut buf)?;
+    |                                +++
+
+error[E0596]: cannot borrow `rest` as mutable, as it is not declared as mutable
+   --> src/packet.rs:130:55
+    |
+130 |                     let (key, remaining) = get_string(&mut rest)?;
+    |                                                       ^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+126 |                 let (mode, mut rest) = get_string(&mut rest)?;
+    |                            +++
+
+error[E0596]: cannot borrow `remaining` as mutable, as it is not declared as mutable
+   --> src/packet.rs:131:49
+    |
+131 |                     let (value, _) = get_string(&mut remaining)?;
+    |                                                 ^^^^^^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+130 |                     let (key, mut remaining) = get_string(&mut rest)?;
+    |                               +++
+
+error[E0596]: cannot borrow `rest` as mutable, as it is not declared as mutable
+   --> src/packet.rs:143:47
+    |
+143 |                 let (mode, rest) = get_string(&mut rest)?;
+    |                                               ^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+142 |                 let (filename, mut rest) = get_string(&mut buf)?;
+    |                                +++
+
+error[E0596]: cannot borrow `rest` as mutable, as it is not declared as mutable
+   --> src/packet.rs:147:55
+    |
+147 |                     let (key, remaining) = get_string(&mut rest)?;
+    |                                                       ^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+143 |                 let (mode, mut rest) = get_string(&mut rest)?;
+    |                            +++
+
+error[E0596]: cannot borrow `remaining` as mutable, as it is not declared as mutable
+   --> src/packet.rs:148:49
+    |
+148 |                     let (value, _) = get_string(&mut remaining)?;
+    |                                                 ^^^^^^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+147 |                     let (key, mut remaining) = get_string(&mut rest)?;
+    |                               +++
+
+error[E0596]: cannot borrow `remaining` as mutable, as it is not declared as mutable
+   --> src/packet.rs:184:49
+    |
+184 |                     let (value, _) = get_string(&mut remaining)?;
+    |                                                 ^^^^^^^^^^^^^^ cannot borrow as mutable
+    |
+help: consider changing this to be mutable
+    |
+183 |                     let (key, mut remaining) = get_string(&mut buf)?;
+    |                               +++
+
+Some errors have detailed explanations: E0277, E0308, E0412, E0433, E0596, E0599.
+For more information about an error, try `rustc --explain E0277`.
+warning: `aytftp` (lib) generated 5 warnings
+error: could not compile `aytftp` (lib) due to 40 previous errors; 5 warnings emitted
+warning: build failed, waiting for other jobs to finish...

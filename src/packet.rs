@@ -1,0 +1,363 @@
+//! TFTP packet types and serialization
+
+use bytes::{Buf, BufMut, BytesMut};
+use std::fmt;
+
+use crate::config::TftpConfig;
+use crate::error::{TftpError, TftpResult};
+use crate::opcode;
+
+/// TFTP packet types
+#[derive(Debug, Clone, PartialEq)]
+pub enum TftpPacket {
+    /// Read Request (RRQ)
+    Rrq {
+        /// Filename to read
+        filename: String,
+        /// Transfer mode (e.g., "octet", "netascii")
+        mode: String,
+        /// Optional options (e.g., blksize, timeout, tsize)
+        options: Vec<(String, String)>,
+    },
+    /// Write Request (WRQ)
+    Wrq {
+        /// Filename to write
+        filename: String,
+        /// Transfer mode
+        mode: String,
+        /// Optional options
+        options: Vec<(String, String)>,
+    },
+    /// Data packet
+    Data {
+        /// Block number (1-based)
+        block: u16,
+        /// Data payload
+        data: Vec<u8>,
+    },
+    /// Acknowledgment
+    Ack {
+        /// Block number being acknowledged
+        block: u16,
+    },
+    /// Error packet
+    Error {
+        /// Error code
+        code: u16,
+        /// Error message
+        message: String,
+    },
+    /// Option Acknowledgment
+    Oack {
+        /// Acknowledged options
+        options: Vec<(String, String)>,
+    },
+}
+
+impl TftpPacket {
+    /// Serialize the packet to bytes
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut buf = BytesMut::new();
+
+        match self {
+            TftpPacket::Rrq {
+                filename,
+                mode,
+                options,
+            } => {
+                buf.put_u16(opcode::RRQ);
+                put_string(&mut buf, filename);
+                put_string(&mut buf, mode);
+                for (key, value) in options {
+                    put_string(&mut buf, key);
+                    put_string(&mut buf, value);
+                }
+            }
+            TftpPacket::Wrq {
+                filename,
+                mode,
+                options,
+            } => {
+                buf.put_u16(opcode::WRQ);
+                put_string(&mut buf, filename);
+                put_string(&mut buf, mode);
+                for (key, value) in options {
+                    put_string(&mut buf, key);
+                    put_string(&mut buf, value);
+                }
+            }
+            TftpPacket::Data { block, data } => {
+                buf.put_u16(opcode::DATA);
+                buf.put_u16(*block);
+                buf.extend_from_slice(data);
+            }
+            TftpPacket::Ack { block } => {
+                buf.put_u16(opcode::ACK);
+                buf.put_u16(*block);
+            }
+            TftpPacket::Error { code, message } => {
+                buf.put_u16(opcode::ERROR);
+                buf.put_u16(*code);
+                put_string(&mut buf, message);
+            }
+            TftpPacket::Oack { options } => {
+                buf.put_u16(opcode::OACK);
+                for (key, value) in options {
+                    put_string(&mut buf, key);
+                    put_string(&mut buf, value);
+                }
+                // Add trailing null terminator for OACK
+                buf.put_u8(0);
+            }
+        }
+
+        buf.to_vec()
+    }
+
+    /// Deserialize a packet from bytes
+    pub fn from_bytes(data: &[u8]) -> TftpResult<Self> {
+        if data.len() < 2 {
+            return Err(TftpError::InvalidPacket("Packet too short".to_string()));
+        }
+
+        let mut buf = BytesMut::from(data);
+        let opcode = buf.get_u16();
+
+        match opcode {
+            opcode::RRQ => {
+                let (filename, mut rest) = get_string(&buf)?;
+                let (mode, mut rest) = get_string(&rest)?;
+                let mut options = Vec::new();
+
+                while !rest.is_empty() {
+                    let (key, remaining) = get_string(&rest)?;
+                    let (value, _) = get_string(&remaining)?;
+                    options.push((key, value));
+                    rest = remaining;
+                }
+
+                Ok(TftpPacket::Rrq {
+                    filename,
+                    mode,
+                    options,
+                })
+            }
+            opcode::WRQ => {
+                let (filename, mut rest) = get_string(&buf)?;
+                let (mode, mut rest) = get_string(&rest)?;
+                let mut options = Vec::new();
+
+                while !rest.is_empty() {
+                    let (key, remaining) = get_string(&rest)?;
+                    let (value, _) = get_string(&remaining)?;
+                    options.push((key, value));
+                    rest = remaining;
+                }
+
+                Ok(TftpPacket::Wrq {
+                    filename,
+                    mode,
+                    options,
+                })
+            }
+            opcode::DATA => {
+                if buf.len() < 4 {
+                    return Err(TftpError::InvalidPacket("DATA packet too short".to_string()));
+                }
+                let block = buf.get_u16();
+                let data = buf.to_vec();
+                Ok(TftpPacket::Data { block, data })
+            }
+            opcode::ACK => {
+                if buf.len() < 2 {
+                    return Err(TftpError::InvalidPacket("ACK packet too short".to_string()));
+                }
+                let block = buf.get_u16();
+                Ok(TftpPacket::Ack { block })
+            }
+            opcode::ERROR => {
+                let (message, _) = get_string(&buf)?;
+                Ok(TftpPacket::Error {
+                    code: opcode,
+                    message,
+                })
+            }
+            opcode::OACK => {
+                let mut options = Vec::new();
+                let mut remaining = &buf[..];
+                loop {
+                    let (key, rest) = get_string(remaining)?;
+                    if key.is_empty() {
+                        break;
+                    }
+                    let (value, rest) = get_string(&rest)?;
+                    if value.is_empty() {
+                        break;
+                    }
+                    options.push((key, value));
+                    remaining = rest;
+                }
+                Ok(TftpPacket::Oack { options })
+            }
+            _ => Err(TftpError::InvalidPacket(format!("Unknown opcode: {}", opcode))),
+        }
+    }
+
+    /// Parse options from a request packet
+    pub fn parse_options(options: &[(String, String)]) -> TftpConfig {
+        let mut config = TftpConfig::default();
+
+        for (key, value) in options {
+            let key_lower = key.to_lowercase();
+            match key_lower.as_str() {
+                "blksize" => {
+                    if let Ok(bs) = value.parse::<u16>() {
+                        if let Ok(cfg) = config.clone().with_block_size(bs) {
+                            config = cfg;
+                        }
+                    }
+                }
+                "timeout" => {
+                    if let Ok(to) = value.parse::<u8>() {
+                        if let Ok(cfg) = config.clone().with_timeout(to) {
+                            config = cfg;
+                        }
+                    }
+                }
+                "tsize" => {
+                    // tsize is used to specify file size, stored for reference
+                    let _ = value.parse::<u64>();
+                }
+                _ => {}
+            }
+        }
+
+        config
+    }
+}
+
+impl fmt::Display for TftpPacket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TftpPacket::Rrq { filename, mode, options } => {
+                write!(f, "RRQ: {} (mode: {})", filename, mode)?;
+                if !options.is_empty() {
+                    write!(f, " (options: {:?})", options)?;
+                }
+                Ok(())
+            }
+            TftpPacket::Wrq { filename, mode, options } => {
+                write!(f, "WRQ: {} (mode: {})", filename, mode)?;
+                if !options.is_empty() {
+                    write!(f, " (options: {:?})", options)?;
+                }
+                Ok(())
+            }
+            TftpPacket::Data { block, data } => {
+                write!(f, "DATA: block={}, size={}", block, data.len())
+            }
+            TftpPacket::Ack { block } => {
+                write!(f, "ACK: block={}", block)
+            }
+            TftpPacket::Error { code, message } => {
+                write!(f, "ERROR: {} - {}", code, message)
+            }
+            TftpPacket::Oack { options } => {
+                write!(f, "OACK: {:?}", options)
+            }
+        }
+    }
+}
+
+/// Helper function to put a NULL-terminated string into a buffer
+fn put_string(buf: &mut BytesMut, s: &str) {
+    buf.extend_from_slice(s.as_bytes());
+    buf.put_u8(0);
+}
+
+/// Helper function to get a NULL-terminated string from a buffer
+fn get_string(buf: &[u8]) -> TftpResult<(String, &[u8])> {
+    let null_pos = buf.iter().position(|&b| b == 0)
+        .ok_or_else(|| TftpError::InvalidPacket("No null terminator found".to_string()))?;
+    
+    let s = std::str::from_utf8(&buf[..null_pos])
+        .map_err(|_| TftpError::InvalidPacket("Invalid UTF-8 in string".to_string()))?
+        .to_string();
+
+    let remaining = &buf[null_pos + 1..];
+    Ok((s, remaining))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rrq_serialization() {
+        let packet = TftpPacket::Rrq {
+            filename: "test.txt".to_string(),
+            mode: "octet".to_string(),
+            options: vec![("blksize".to_string(), "1024".to_string())],
+        };
+
+        let bytes = packet.to_bytes();
+        let parsed = TftpPacket::from_bytes(&bytes).unwrap();
+
+        assert_eq!(packet, parsed);
+    }
+
+    #[test]
+    fn test_data_serialization() {
+        let packet = TftpPacket::Data {
+            block: 1,
+            data: vec![1, 2, 3, 4, 5],
+        };
+
+        let bytes = packet.to_bytes();
+        let parsed = TftpPacket::from_bytes(&bytes).unwrap();
+
+        assert_eq!(packet, parsed);
+    }
+
+    #[test]
+    fn test_ack_serialization() {
+        let packet = TftpPacket::Ack { block: 5 };
+
+        let bytes = packet.to_bytes();
+        let parsed = TftpPacket::from_bytes(&bytes).unwrap();
+
+        assert_eq!(packet, parsed);
+    }
+
+    #[test]
+    fn test_error_serialization() {
+        let packet = TftpPacket::Error {
+            code: 1,
+            message: "File not found".to_string(),
+        };
+
+        let bytes = packet.to_bytes();
+        let parsed = TftpPacket::from_bytes(&bytes).unwrap();
+
+        assert_eq!(packet, parsed);
+    }
+
+    #[test]
+    fn test_invalid_packet() {
+        let result = TftpPacket::from_bytes(&[1, 2, 3]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_options() {
+        let options = vec![
+            ("blksize".to_string(), "1024".to_string()),
+            ("timeout".to_string(), "3".to_string()),
+        ];
+
+        let config = TftpPacket::parse_options(&options);
+
+        assert_eq!(config.block_size(), 1024);
+        assert_eq!(config.timeout_secs(), 3);
+    }
+}
