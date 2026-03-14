@@ -1,3 +1,5 @@
+#![deny(unused_must_use)]
+
 //! TFTP Error types
 
 use thiserror::Error;

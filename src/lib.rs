@@ -1,3 +1,5 @@
+#![deny(unused_must_use)]
+
 //! AYTFTP - Tokio-based TFTP Library
 //!
 //! This library implements the Trivial File Transfer Protocol (TFTP)

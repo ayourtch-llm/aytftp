@@ -1,3 +1,5 @@
+#![deny(unused_must_use)]
+
 //! TFTP configuration options
 
 use crate::error::{TftpError, TftpResult};
@@ -45,7 +47,7 @@ impl TftpConfig {
     /// Set the timeout in seconds
     pub fn with_timeout(mut self, timeout_secs: u8) -> TftpResult<Self> {
         // Timeout must be between 1 and 255 (RFC 2349)
-        if timeout_secs < 1 || timeout_secs > 255 {
+        if timeout_secs < 1 {
             return Err(TftpError::InvalidTimeout(timeout_secs));
         }
         self.timeout_secs = timeout_secs;

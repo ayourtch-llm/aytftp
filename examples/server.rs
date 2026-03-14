@@ -1,3 +1,5 @@
+#![deny(unused_must_use)]
+
 //! TFTP Server Example
 //!
 //! This example demonstrates how to use the aytftp library to create a TFTP server
