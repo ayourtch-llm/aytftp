@@ -16,6 +16,7 @@ use crate::packet::TftpPacket;
 ///
 /// Provides a Tokio-based async TFTP client that can connect to
 /// any TFTP server on IPv4 or IPv6 networks.
+#[derive(Debug)]
 pub struct TftpClient {
     /// Server address
     server_addr: SocketAddr,
