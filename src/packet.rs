@@ -69,8 +69,12 @@ impl TftpPacket {
                 put_string(&mut buf, filename);
                 put_string(&mut buf, mode);
                 for (key, value) in options {
-                    put_string(&mut buf, key);
-                    put_string(&mut buf, value);
+                    put_string(&mut buf, &key);
+                    put_string(&mut buf, &value);
+                }
+                // Add trailing null terminator to signal end of options (only if options exist)
+                if !options.is_empty() {
+                    buf.put_u8(0);
                 }
             }
             TftpPacket::Wrq {
@@ -141,9 +145,12 @@ impl TftpPacket {
 
                 while !rest.is_empty() {
                     let (key, remaining) = get_string(&rest)?;
-                    let (value, _) = get_string(&remaining)?;
+                    if key.is_empty() {
+                        break;
+                    }
+                    let (value, next_rest) = get_string(&remaining)?;
                     options.push((key, value));
-                    rest = remaining;
+                    rest = next_rest;
                 }
 
                 Ok(TftpPacket::Rrq {
