@@ -37,21 +37,22 @@ pub struct TftpServer {
     /// Handler for PUT operations (file write)
     put_handler: Option<PutFileHandler>,
     /// Active transfers (for tracking)
-    transfers: Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: Arc<Mutex<HashMap<u16, TransferInfo>>>,
     /// Shutdown sender
     shutdown_tx: broadcast::Sender<()>,
 }
 
-/// State of an active transfer
-struct TransferState {
+/// Information about an active transfer
+#[derive(Clone, Debug)]
+pub struct TransferInfo {
     /// Remote address
-    remote_addr: SocketAddr,
+    pub remote_addr: SocketAddr,
     /// Remote port
-    remote_port: u16,
+    pub remote_port: u16,
     /// Last activity timestamp
-    last_activity: std::time::Instant,
+    pub last_activity: std::time::Instant,
     /// Block size being used
-    block_size: u16,
+    pub block_size: u16,
 }
 
 impl TftpServer {
@@ -191,6 +192,31 @@ impl TftpServer {
     pub fn shutdown_sender(&self) -> broadcast::Sender<()> {
         self.shutdown_tx.clone()
     }
+
+    /// Get the count of active transfers
+    pub async fn active_transfer_count(&self) -> usize {
+        self.transfers.lock().await.len()
+    }
+
+    /// Get information about all active transfers
+    pub async fn get_active_transfers(&self) -> Vec<TransferInfo> {
+        self.transfers.lock().await.values().cloned().collect()
+    }
+}
+
+/// Clone implementation for TftpServer
+impl Clone for TftpServer {
+    fn clone(&self) -> Self {
+        Self {
+            requested_bind_addr: self.requested_bind_addr,
+            actual_bind_addr: self.actual_bind_addr,
+            config: self.config.clone(),
+            get_handler: self.get_handler.clone(),
+            put_handler: self.put_handler.clone(),
+            transfers: self.transfers.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
 }
 
 /// Handle an incoming TFTP request with an existing socket
@@ -201,7 +227,7 @@ async fn handle_request_with_socket(
     config: &TftpConfig,
     get_handler: &Option<GetFileHandler>,
     put_handler: &Option<PutFileHandler>,
-    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
 ) -> TftpResult<()> {
     debug!("handle_request_with_socket called");
     debug!("Received {} bytes from {}", data.len(), addr);
@@ -255,7 +281,7 @@ async fn handle_rrq(
     options: Vec<(String, String)>,
     config: &TftpConfig,
     get_handler: &Option<GetFileHandler>,
-    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
 ) -> TftpResult<()> {
     debug!("RRQ handler called");
     debug!("filename: {}", filename);
@@ -294,6 +320,20 @@ async fn handle_rrq(
             TftpError::Io(e)
         })?;
         debug!("OACK sent successfully");
+    }
+
+    // Register the transfer at the START of the transfer
+    {
+        let mut transfers = transfers.lock().await;
+        transfers.insert(
+            addr.port(),
+            TransferInfo {
+                remote_addr: addr,
+                remote_port: addr.port(),
+                last_activity: std::time::Instant::now(),
+                block_size: effective_block_size,
+            },
+        );
     }
 
     // Try to read the file
@@ -409,20 +449,6 @@ async fn handle_rrq(
         }
     }
 
-    // Register the transfer
-    {
-        let mut transfers = transfers.lock().await;
-        transfers.insert(
-            addr.port(),
-            TransferState {
-                remote_addr: addr,
-                remote_port: addr.port(),
-                last_activity: std::time::Instant::now(),
-                block_size: effective_block_size,
-            },
-        );
-    }
-
     debug!("RRQ handler complete");
     Ok(())
 }
@@ -436,7 +462,7 @@ async fn handle_wrq(
     options: Vec<(String, String)>,
     config: &TftpConfig,
     put_handler: &Option<PutFileHandler>,
-    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
 ) -> TftpResult<()> {
     debug!("WRQ handler called");
     debug!("filename: {}", filename);
@@ -492,20 +518,6 @@ async fn handle_wrq(
         })?;
         debug!("OACK sent successfully");
         
-        // Register the transfer
-        {
-            let mut transfers = transfers.lock().await;
-            transfers.insert(
-                addr.port(),
-                TransferState {
-                    remote_addr: addr,
-                    remote_port: addr.port(),
-                    last_activity: std::time::Instant::now(),
-                    block_size: effective_block_size,
-                },
-            );
-        }
-        
         // Wait for data packets and write to file
         handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
         
@@ -536,20 +548,6 @@ async fn handle_wrq(
     
     debug!("ACK sent successfully");
 
-    // Register the transfer
-    {
-        let mut transfers = transfers.lock().await;
-        transfers.insert(
-            addr.port(),
-            TransferState {
-                remote_addr: addr,
-                remote_port: addr.port(),
-                last_activity: std::time::Instant::now(),
-                block_size: effective_block_size,
-            },
-        );
-    }
-
     // Wait for data packets and write to file
     handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
 
@@ -563,7 +561,7 @@ async fn handle_wrq_data(
     filename: &str,
     handler: &PutFileHandler,
     effective_block_size: u16,
-    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
     config: &TftpConfig,
 ) -> TftpResult<()> {
     // Wait for data packets and write to file
@@ -658,7 +656,7 @@ async fn handle_data(
     block: u16,
     _data: Vec<u8>,
     _config: &TftpConfig,
-    _transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    _transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
 ) -> TftpResult<()> {
     // Data received, send ACK
     let ack = TftpPacket::Ack { block };
@@ -673,7 +671,7 @@ async fn handle_ack(
     addr: SocketAddr,
     block: u16,
     config: &TftpConfig,
-    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferInfo>>>,
 ) -> TftpResult<()> {
     debug!("ACK received for block {}", block);
     // Ack is just acknowledged, no further action needed here
