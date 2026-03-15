@@ -26,9 +26,9 @@ async fn test_concurrent_downloads() {
     // Give server time to start
     tokio::time::sleep(Duration::from_millis(100)).await;
     
-    // Start multiple concurrent downloads
+    // Start multiple concurrent downloads (16 clients)
     let mut handles = Vec::new();
-    for i in 0..5 {
+    for i in 0..16 {
         let mut client = TftpClient::new(addr);
         handles.push(tokio::spawn(async move {
             client.get_file(&format!("file_{}.txt", i)).await
@@ -41,8 +41,8 @@ async fn test_concurrent_downloads() {
     
     server_handle.abort();
     
-    println!("Concurrent downloads: {} succeeded out of 5", success_count);
-    assert!(success_count >= 4, "Most downloads should succeed");
+    println!("Concurrent downloads: {} succeeded out of 16", success_count);
+    assert!(success_count >= 15, "Most downloads should succeed");
 }
 
 /// Test that multiple concurrent uploads work
@@ -65,9 +65,9 @@ async fn test_concurrent_uploads() {
     // Give server time to start
     tokio::time::sleep(Duration::from_millis(100)).await;
     
-    // Start multiple concurrent uploads
+    // Start multiple concurrent uploads (16 clients)
     let mut handles = Vec::new();
-    for i in 0..5 {
+    for i in 0..16 {
         let mut client = TftpClient::new(addr);
         handles.push(tokio::spawn(async move {
             client.put_file(&format!("upload_{}.txt", i), b"test data").await
@@ -80,8 +80,8 @@ async fn test_concurrent_uploads() {
     
     server_handle.abort();
     
-    println!("Concurrent uploads: {} succeeded out of 5", success_count);
-    assert!(success_count >= 4, "Most uploads should succeed");
+    println!("Concurrent uploads: {} succeeded out of 16", success_count);
+    assert!(success_count >= 15, "Most uploads should succeed");
 }
 
 /// Test mixed concurrent downloads and uploads
@@ -110,18 +110,18 @@ async fn test_mixed_concurrent_operations() {
     // Give server time to start
     tokio::time::sleep(Duration::from_millis(100)).await;
     
-    // Start concurrent downloads and uploads
+    // Start concurrent downloads and uploads (8 of each = 16 total)
     let mut download_handles = Vec::new();
     let mut upload_handles = Vec::new();
     
-    for i in 0..3 {
+    for i in 0..8 {
         let mut client = TftpClient::new(addr);
         download_handles.push(tokio::spawn(async move {
             client.get_file(&format!("download_{}.txt", i)).await
         }));
     }
     
-    for i in 0..3 {
+    for i in 0..8 {
         let mut client = TftpClient::new(addr);
         upload_handles.push(tokio::spawn(async move {
             client.put_file(&format!("upload_{}.txt", i), b"test data").await
@@ -137,8 +137,8 @@ async fn test_mixed_concurrent_operations() {
     
     server_handle.abort();
     
-    println!("Mixed concurrent operations: {} downloads, {} uploads succeeded out of 3 each", 
+    println!("Mixed concurrent operations: {} downloads, {} uploads succeeded out of 8 each", 
              download_success, upload_success);
-    assert!(download_success >= 2, "Most downloads should succeed");
-    assert!(upload_success >= 2, "Most uploads should succeed");
+    assert!(download_success >= 7, "Most downloads should succeed");
+    assert!(upload_success >= 7, "Most uploads should succeed");
 }
