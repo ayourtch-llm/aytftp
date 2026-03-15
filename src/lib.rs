@@ -16,7 +16,7 @@
 ///
 /// Example:
 /// ```no_run
-/// use aytftp::init_tracing;
+/// use aytftp::{init_tracing, init_tracing_with_config};
 ///
 /// init_tracing(); // Uses default configuration
 ///
