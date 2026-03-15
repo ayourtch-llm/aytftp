@@ -8,7 +8,6 @@ use tokio::time::Duration;
 
 /// Test that multiple concurrent downloads work
 #[tokio::test]
-#[ignore] // Temporarily ignored while debugging
 async fn test_concurrent_downloads() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
     
@@ -48,7 +47,6 @@ async fn test_concurrent_downloads() {
 
 /// Test that multiple concurrent uploads work
 #[tokio::test]
-#[ignore] // Temporarily ignored while debugging
 async fn test_concurrent_uploads() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
     
@@ -88,7 +86,6 @@ async fn test_concurrent_uploads() {
 
 /// Test mixed concurrent downloads and uploads
 #[tokio::test]
-#[ignore] // Temporarily ignored while debugging
 async fn test_mixed_concurrent_operations() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
     
