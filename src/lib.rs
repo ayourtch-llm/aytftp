@@ -9,6 +9,46 @@
 //! - RFC 2349: TFTP Timeout Interval and Transfer Size Options
 //! - RFC 2090: TFTP Multicast Option
 
+/// Initialize tracing subscriber for the library
+///
+/// This should be called once at application startup.
+/// Can be configured via RUST_LOG environment variable.
+///
+/// Example:
+/// ```no_run
+/// use aytftp::init_tracing;
+///
+/// init_tracing(); // Uses default configuration
+///
+/// // Or with custom configuration:
+/// init_tracing_with_config("aytftp=debug,aytelnet=info");
+/// ```
+pub fn init_tracing() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::from_default_env()
+                .add_directive("aytftp=debug".parse().unwrap())
+        )
+        .with_target(true)
+        .with_thread_ids(false)
+        .with_file(true)
+        .with_line_number(true)
+        .init();
+}
+
+/// Initialize tracing with custom configuration
+pub fn init_tracing_with_config(filter: &str) {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::new(filter)
+        )
+        .with_target(true)
+        .with_thread_ids(false)
+        .with_file(true)
+        .with_line_number(true)
+        .init();
+}
+
 pub mod packet;
 pub mod server;
 pub mod client;

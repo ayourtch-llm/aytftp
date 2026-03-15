@@ -62,9 +62,7 @@ impl TftpClient {
 
     /// Download a file from the TFTP server
     pub async fn get_file(&mut self, filename: &str) -> TftpResult<Vec<u8>> {
-        eprintln!("=== [CLIENT] get_file called ===");
-        eprintln!("  filename: {}", filename);
-        eprintln!("  server address: {}", self.server_addr);
+        info!("get_file called, filename={}, server={}", filename, self.server_addr);
 
         // Initialize socket if not already done
         let socket = self.get_socket().await?;
@@ -96,26 +94,25 @@ impl TftpClient {
         let mut file_data = Vec::new();
         let mut effective_block_size = self.config.block_size();
 
-        eprintln!("=== [CLIENT] Sending RRQ request ===");
-        eprintln!("  Request bytes: {:02x?}", &request_bytes[..request_bytes.len().min(100)]);
+        debug!("Sending RRQ request, bytes: {:02x?}", &request_bytes[..request_bytes.len().min(100)]);
 
         // Send request once
         loop {
             // Check if deadline has arrived
             if tokio::time::Instant::now() > deadline {
-                eprintln!("=== [CLIENT] DEADLINE EXCEEDED ===");
+                debug!("DEADLINE EXCEEDED");
                 return Err(TftpError::Timeout);
             }
 
-            eprintln!("=== [CLIENT] Sending to {} ===", self.server_addr);
+            debug!("Sending RRQ to {}", self.server_addr);
             socket.send_to(&request_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
-            eprintln!("=== [CLIENT] RRQ sent successfully ===");
+            debug!("RRQ sent successfully");
             break; // Only send once
         }
 
         // Handle OACK if options are supported
         if self.config.support_options && !options.is_empty() {
-            eprintln!("=== [CLIENT] Waiting for OACK ===");
+            debug!("Waiting for OACK");
             match timeout(
                 Duration::from_millis(self.config.timeout_secs() as u64 * 1000),
                 socket.recv_from(&mut recv_buf),
@@ -123,14 +120,13 @@ impl TftpClient {
             .await
             {
                 Ok(Ok((len, _))) => {
-                    eprintln!("=== [CLIENT] Received {} bytes ===", len);
-                    eprintln!("  Packet hex: {:02x?}", &recv_buf[..len.min(100)]);
+                    debug!("Received {} bytes, packet: {:02x?}", len, &recv_buf[..len.min(100)]);
                     
                     let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
-                    eprintln!("=== [CLIENT] Parsed packet: {:?} ===", packet);
+                    debug!("Parsed packet: {:?}", packet);
                     
                     if let TftpPacket::Oack { options: ack_options } = packet {
-                        eprintln!("=== [CLIENT] Received OACK: {:?} ===", ack_options);
+                        debug!("Received OACK: {:?}", ack_options);
                         
                         // Parse acknowledged options
                         for (key, value) in &ack_options {
@@ -138,20 +134,20 @@ impl TftpClient {
                             if k_lower == "blksize" {
                                 if let Ok(bs) = value.parse::<u16>() {
                                     effective_block_size = bs;
-                                    eprintln!("=== [CLIENT] Negotiated block size: {} ===", effective_block_size);
+                                    debug!("Negotiated block size: {}", effective_block_size);
                                 }
                             }
                         }
                     } else {
-                        eprintln!("=== [CLIENT] Expected OACK, got {:?} ===", packet);
+                        debug!("Expected OACK, got {:?}", packet);
                     }
                 }
                 Ok(Err(e)) => {
-                    eprintln!("=== [CLIENT] Receive error during OACK: {} ===", e);
+                    error!("Receive error during OACK: {}", e);
                     return Err(e.into());
                 }
                 Err(_) => {
-                    eprintln!("=== [CLIENT] Timeout waiting for OACK, continuing with default ===");
+                    warn!("Timeout waiting for OACK, continuing with default");
                     // No OACK received, continue with default block size
                 }
             }
@@ -159,7 +155,7 @@ impl TftpClient {
 
         // Loop to receive all DATA packets
         loop {
-            eprintln!("=== [CLIENT] Waiting for DATA packet (timeout: {}ms) ===", self.config.timeout_secs() as u32 * 1000);
+            debug!("Waiting for DATA packet (timeout: {}ms)", self.config.timeout_secs() as u32 * 1000);
             match timeout(
                 Duration::from_millis(self.config.timeout_secs() as u64 * 1000),
                 socket.recv_from(&mut recv_buf),
@@ -167,19 +163,18 @@ impl TftpClient {
             .await
             {
                 Ok(Ok((len, _))) => {
-                    eprintln!("=== [CLIENT] Received {} bytes ===", len);
-                    eprintln!("  Packet hex: {:02x?}", &recv_buf[..len.min(100)]);
+                    debug!("Received {} bytes, packet: {:02x?}", len, &recv_buf[..len.min(100)]);
                     
                     let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
-                    eprintln!("=== [CLIENT] Parsed packet: {:?} ===", packet);
+                    debug!("Parsed packet: {:?}", packet);
                     
                     match packet {
                         TftpPacket::Data { block, data } => {
-                            eprintln!("=== [CLIENT] Received DATA block={}, size={} ===", block, data.len());
+                            debug!("Received DATA block={}, size={} bytes", block, data.len());
                             
                             // Check if this is the final empty packet
                             if data.is_empty() {
-                                eprintln!("=== [CLIENT] Received final empty packet ===");
+                                debug!("Received final empty packet");
                                 break;
                             }
                             
@@ -188,42 +183,42 @@ impl TftpClient {
                             // Send ACK for this block
                             let ack = TftpPacket::Ack { block };
                             let ack_bytes = ack.to_bytes();
-                            eprintln!("=== [CLIENT] Sending ACK for block {} ===", block);
+                            debug!("Sending ACK for block {}", block);
                             socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
-                            eprintln!("=== [CLIENT] ACK sent ===");
+                            debug!("ACK sent");
                             
                             // Continue to next block
                             continue;
                         }
                         TftpPacket::Error { code, message } => {
-                            eprintln!("=== [CLIENT] Received ERROR: {} - {} ===", code, message);
+                            error!("Received ERROR: {} - {}", code, message);
                             return Err(TftpError::from_tftp_packet(code, &message));
                         }
                         TftpPacket::Ack { block } => {
-                            eprintln!("=== [CLIENT] Received ACK for block {} ===", block);
+                            debug!("Received ACK for block {}", block);
                             // Unexpected ACK from server, continue waiting for DATA
                             continue;
                         }
                         TftpPacket::Rrq { .. } | TftpPacket::Wrq { .. } => {
-                            eprintln!("=== [CLIENT] Received unexpected request packet, ignoring ===");
+                            warn!("Received unexpected request packet, ignoring");
                             // Ignore and continue waiting for DATA
                             continue;
                         }
                         TftpPacket::Oack { .. } => {
-                            eprintln!("=== [CLIENT] Received OACK, ignoring ===");
+                            warn!("Received OACK, ignoring");
                             // Ignore and continue waiting for DATA
                             continue;
                         }
                     }
                 }
                 Ok(Err(e)) => {
-                    eprintln!("=== [CLIENT] Receive error: {} ===", e);
+                    error!("Receive error: {}", e);
                     error!("Receive error: {}", e);
                     return Err(e.into());
                 }
                 Err(_) => {
                     retries += 1;
-                    eprintln!("=== [CLIENT] Timeout, retry {} / {} ===", retries, max_retries);
+                    warn!("Timeout, retry {}/{}", retries, max_retries);
                     if retries >= max_retries {
                         return Err(TftpError::Timeout);
                     }
@@ -233,16 +228,14 @@ impl TftpClient {
             }
         }
 
-        eprintln!("=== [CLIENT] Transfer complete, returning {} bytes ===", file_data.len());
+        info!("Transfer complete, returning {} bytes", file_data.len());
         Ok(file_data)
     }
 
     /// Upload a file to the TFTP server
     pub async fn put_file(&mut self, filename: &str, data: &[u8]) -> TftpResult<()> {
-        eprintln!("=== [CLIENT] put_file called ===");
-        eprintln!("  filename: {}", filename);
-        eprintln!("  server address: {}", self.server_addr);
-        eprintln!("  data size: {} bytes", data.len());
+        info!("put_file called");
+        debug!("filename: {}, server address: {}, data size: {} bytes", filename, self.server_addr, data.len());
 
         // Initialize socket if not already done
         let socket = self.get_socket().await?;
@@ -268,13 +261,13 @@ impl TftpClient {
         let mut retries = 0;
         let max_retries = self.config.max_retransmissions;
 
-        eprintln!("=== [CLIENT] Sending WRQ request ===");
+        debug!("Sending WRQ request");
 
         // Send WRQ and wait for OACK or ACK
         loop {
             socket.send_to(&request_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
-            eprintln!("=== [CLIENT] WRQ sent to {} ===", self.server_addr);
-            eprintln!("=== [CLIENT] Socket local addr: {:?} ===", socket.local_addr());
+            debug!("WRQ sent to {}", self.server_addr);
+            debug!("Socket local addr: {:?}", socket.local_addr());
 
             let mut recv_buf = [0u8; 65535];
             match timeout(
@@ -284,21 +277,21 @@ impl TftpClient {
             .await
             {
                 Ok(Ok((len, sender))) => {
-                    eprintln!("=== [CLIENT] Received {} bytes from {} ===", len, sender);
+                    debug!("Received {} bytes from {}", len, sender);
                     let response_data = &recv_buf[..len];
-                    eprintln!("=== [CLIENT] Response bytes: {:02x?} ===", response_data);
+                    debug!("Response bytes: {:02x?}", response_data);
                     
                     // Check if we received zeros (which would indicate a problem)
                     if response_data.iter().all(|&b| b == 0) {
-                        eprintln!("=== [CLIENT] ERROR: Received all zeros! ===");
-                        eprintln!("=== [CLIENT] Socket local addr: {:?} ===", socket.local_addr());
-                        eprintln!("=== [CLIENT] Server addr: {:?} ===", self.server_addr);
-                        eprintln!("=== [CLIENT] Sender: {} ===", sender);
-                        eprintln!("=== [CLIENT] This indicates the packet didn't reach us properly ===");
+                        error!("ERROR: Received all zeros!");
+                        debug!("Socket local addr: {:?}", socket.local_addr());
+                        debug!("Server addr: {:?}", self.server_addr);
+                        debug!("Sender: {}", sender);
+                        warn!("This indicates the packet didn't reach us properly");
                     }
                     
                     let packet = TftpPacket::from_bytes(response_data)?;
-                    eprintln!("=== [CLIENT] Parsed response: {:?} ===", packet);
+                    debug!("Parsed response: {:?}", packet);
                     
                     match packet {
                         TftpPacket::Oack { options: ack_options } => {
@@ -320,13 +313,13 @@ impl TftpClient {
                             return Ok(());
                         }
                         TftpPacket::Ack { block: 0 } => {
-                            eprintln!("=== [CLIENT] Received ACK for block 0 ===");
+                            debug!("Received ACK for block 0");
                             // Direct ACK response (no option negotiation)
                             self.send_data(&socket, data, self.config.block_size(), 1).await?;
                             return Ok(());
                         }
                         TftpPacket::Error { code, message } => {
-                            eprintln!("=== [CLIENT] Received ERROR: {} - {} ===", code, message);
+                            error!("Received ERROR: {} - {}", code, message);
                             return Err(TftpError::from_tftp_packet(code, &message));
                         }
                         _ => {
@@ -342,7 +335,7 @@ impl TftpClient {
                 }
                 Err(_) => {
                     retries += 1;
-                    eprintln!("=== [CLIENT] WRQ timeout, retry {} / {} ===", retries, max_retries);
+                    warn!("WRQ timeout, retry {}/{}", retries, max_retries);
                     if retries >= max_retries {
                         return Err(TftpError::Timeout);
                     }
@@ -362,7 +355,7 @@ impl TftpClient {
         })?;
         
         let local_addr = socket.local_addr()?;
-        eprintln!("=== [CLIENT] Socket bound to {} ===", local_addr);
+        debug!("Socket bound to {}", local_addr);
         
         Ok(socket)
     }
@@ -392,7 +385,7 @@ impl TftpClient {
 
             // Send packet and wait for ACK
             loop {
-                eprintln!("=== [CLIENT] Sending DATA block={}, size={} ===", current_block, block_data.len());
+                debug!("Sending DATA block={}, size={} bytes", current_block, block_data.len());
                 socket.send_to(&packet_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
 
                 let mut recv_buf = [0u8; 65535];
@@ -403,21 +396,21 @@ impl TftpClient {
                 .await
                 {
                     Ok(Ok((len, _))) => {
-                        eprintln!("=== [CLIENT] Received {} bytes for ACK ===", len);
-                        eprintln!("=== [CLIENT] ACK bytes: {:02x?} ===", &recv_buf[..len.min(10)]);
+                        debug!("Received {} bytes for ACK", len);
+                        debug!("ACK bytes: {:02x?}", &recv_buf[..len.min(10)]);
                         
                         let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
 
                         match packet {
                             TftpPacket::Ack { block } if block == current_block => {
-                                eprintln!("=== [CLIENT] Received ACK for block {} ===", block);
+                                debug!("Received ACK for block {}", block);
                                 break;
                             }
                             TftpPacket::Ack { block } => {
                                 warn!("Unexpected ACK: {} (expected {})", block, current_block);
                             }
                             TftpPacket::Error { code, message } => {
-                                eprintln!("=== [CLIENT] Received ERROR during send_data: {} - {} ===", code, message);
+                                error!("Received ERROR during send_data: {} - {}", code, message);
                                 return Err(TftpError::from_tftp_packet(code, &message));
                             }
                             _ => {
@@ -431,7 +424,7 @@ impl TftpClient {
                     }
                     Err(_) => {
                         retries += 1;
-                        eprintln!("=== [CLIENT] ACK timeout, retry {} / {} ===", retries, max_retries);
+                        warn!("ACK timeout, retry {}/{}", retries, max_retries);
                         if retries >= max_retries {
                             return Err(TftpError::Timeout);
                         }
@@ -446,7 +439,7 @@ impl TftpClient {
 
         // After sending all data, continue listening for error packets
         // (server may send error after ACK if handler fails)
-        eprintln!("=== [CLIENT] All data sent, checking for error packets ===");
+        debug!("All data sent, checking for error packets");
         loop {
             let mut recv_buf = [0u8; 65535];
             match timeout(
@@ -456,17 +449,17 @@ impl TftpClient {
             .await
             {
                 Ok(Ok((len, _))) => {
-                    eprintln!("=== [CLIENT] Received {} bytes after data ===", len);
+                    debug!("Received {} bytes after data", len);
                     let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
                     
                     match packet {
                         TftpPacket::Error { code, message } => {
-                            eprintln!("=== [CLIENT] Received ERROR after data: {} - {} ===", code, message);
+                            error!("Received ERROR after data: {} - {}", code, message);
                             return Err(TftpError::from_tftp_packet(code, &message));
                         }
                         TftpPacket::Ack { .. } => {
                             // Server may send final ACK, which is fine
-                            eprintln!("=== [CLIENT] Received final ACK ===");
+                            debug!("Received final ACK");
                             break;
                         }
                         _ => {
@@ -481,7 +474,7 @@ impl TftpClient {
                 }
                 Err(_) => {
                     // Timeout - no error packet received, transfer succeeded
-                    eprintln!("=== [CLIENT] Timeout waiting for error/ACK, assuming success ===");
+                    warn!("Timeout waiting for error/ACK, assuming success");
                     break;
                 }
             }
