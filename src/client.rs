@@ -199,10 +199,18 @@ impl TftpClient {
                             eprintln!("[CLIENT] Received DATA block={}, size={} bytes", block, data.len());
                             debug!("Received DATA block={}, size={} bytes", block, data.len());
                             
-                            // Check if this is the final empty packet
+                            // Check if this is the final empty packet (RFC 1350)
+                            // Per RFC 1350: "A data packet of less than 512 bytes signals termination of a transfer"
+                            // An empty packet (0 bytes) is sent when file is exact multiple of block_size
                             if data.is_empty() {
-                                eprintln!("[CLIENT] Received final empty packet");
-                                debug!("Received final empty packet");
+                                eprintln!("[CLIENT] Received final empty packet (block {})", block);
+                                debug!("Received final empty packet for block {}", block);
+                                // Still need to ACK the final empty packet
+                                let ack = TftpPacket::Ack { block };
+                                let ack_bytes = ack.to_bytes();
+                                eprintln!("[CLIENT] Sending ACK for final empty block {}", block);
+                                socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                                eprintln!("[CLIENT] ACK sent for final empty block {}", block);
                                 break;
                             }
                             

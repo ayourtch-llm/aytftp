@@ -23,6 +23,7 @@
 /// // Or with custom configuration:
 /// init_tracing_with_config("aytftp=debug,aytelnet=info");
 /// ```
+
 pub fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(
