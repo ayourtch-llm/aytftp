@@ -261,8 +261,12 @@ impl TftpPacket {
                     }
                 }
                 "tsize" => {
-                    // tsize is used to specify file size, stored for reference
-                    let _ = value.parse::<u64>();
+                    // RFC 2349: tsize option specifies the file size in bytes
+                    if let Ok(tsize) = value.parse::<u64>() {
+                        if tsize > 0 {
+                            config.tsize = Some(tsize);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -395,5 +399,56 @@ mod tests {
 
         assert_eq!(config.block_size(), 1024);
         assert_eq!(config.timeout_secs(), 3);
+    }
+
+    #[test]
+    fn test_parse_options_with_tsize() {
+        let options = vec![
+            ("blksize".to_string(), "1024".to_string()),
+            ("timeout".to_string(), "3".to_string()),
+            ("tsize".to_string(), "65536".to_string()),
+        ];
+
+        let config = TftpPacket::parse_options(&options);
+
+        assert_eq!(config.block_size(), 1024);
+        assert_eq!(config.timeout_secs(), 3);
+        assert_eq!(config.tsize(), Some(65536));
+    }
+
+    #[test]
+    fn test_parse_invalid_tsize() {
+        let options = vec![
+            ("tsize".to_string(), "0".to_string()),
+        ];
+
+        let config = TftpPacket::parse_options(&options);
+
+        // Invalid tsize (0) should be ignored
+        assert_eq!(config.tsize(), None);
+    }
+
+    #[test]
+    fn test_parse_tsize_with_invalid_value() {
+        let options = vec![
+            ("tsize".to_string(), "invalid".to_string()),
+        ];
+
+        let config = TftpPacket::parse_options(&options);
+
+        // Invalid tsize value should be ignored
+        assert_eq!(config.tsize(), None);
+    }
+
+    #[test]
+    fn test_tsize_config_validation() {
+        let config = TftpConfig::default();
+        assert_eq!(config.tsize(), None);
+
+        let config = config.with_tsize(1024).unwrap();
+        assert_eq!(config.tsize(), Some(1024));
+
+        let result = config.with_tsize(0);
+        assert!(result.is_err());
     }
 }

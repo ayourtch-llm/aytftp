@@ -68,13 +68,20 @@ impl TftpClient {
         let socket = self.get_socket().await?;
 
         // Prepare options for negotiation
-        let options = if self.config.support_options {
+        let mut options = if self.config.support_options {
             vec![
                 ("blksize".to_string(), self.config.block_size().to_string()),
             ]
         } else {
             vec![]
         };
+        
+        // Add tsize option if configured (RFC 2349)
+        if self.config.support_options {
+            if let Some(tsize) = self.config.tsize() {
+                options.push(("tsize".to_string(), tsize.to_string()));
+            }
+        }
 
         let request = TftpPacket::Rrq {
             filename: filename.to_string(),
@@ -131,11 +138,19 @@ impl TftpClient {
                         // Parse acknowledged options
                         for (key, value) in &ack_options {
                             let k_lower = key.to_lowercase();
-                            if k_lower == "blksize" {
-                                if let Ok(bs) = value.parse::<u16>() {
-                                    effective_block_size = bs;
-                                    debug!("Negotiated block size: {}", effective_block_size);
+                            match k_lower.as_str() {
+                                "blksize" => {
+                                    if let Ok(bs) = value.parse::<u16>() {
+                                        effective_block_size = bs;
+                                        debug!("Negotiated block size: {}", effective_block_size);
+                                    }
                                 }
+                                "tsize" => {
+                                    if let Ok(size) = value.parse::<u64>() {
+                                        debug!("Negotiated tsize: {} bytes", size);
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     } else {

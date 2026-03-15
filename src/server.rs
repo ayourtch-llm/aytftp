@@ -278,9 +278,15 @@ async fn handle_rrq(
     // If client requested options and we support them, send OACK
     if config.support_options && !options.is_empty() {
         debug!("Sending OACK with negotiated options");
-        let oack_options = vec![
+        let mut oack_options = vec![
             ("blksize".to_string(), effective_block_size.to_string()),
         ];
+        
+        // Add tsize option if client requested it (RFC 2349)
+        if let Some(tsize) = config.tsize() {
+            oack_options.push(("tsize".to_string(), tsize.to_string()));
+        }
+        
         let oack = TftpPacket::Oack { options: oack_options };
         let oack_bytes = oack.to_bytes();
         socket.send_to(&oack_bytes, addr).await.map_err(|e| {

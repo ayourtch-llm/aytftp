@@ -15,6 +15,8 @@ pub struct TftpConfig {
     pub max_retransmissions: u8,
     /// Whether to support option negotiation (default: true)
     pub support_options: bool,
+    /// Expected/confirmed transfer size in bytes (RFC 2349 tsize option)
+    pub tsize: Option<u64>,
 }
 
 impl Default for TftpConfig {
@@ -24,6 +26,7 @@ impl Default for TftpConfig {
             timeout_secs: 5,
             max_retransmissions: 5,
             support_options: true,
+            tsize: None,
         }
     }
 }
@@ -74,5 +77,20 @@ impl TftpConfig {
     /// Get the timeout in seconds
     pub fn timeout_secs(&self) -> u8 {
         self.timeout_secs
+    }
+
+    /// Get the expected transfer size in bytes (RFC 2349 tsize option)
+    pub fn tsize(&self) -> Option<u64> {
+        self.tsize
+    }
+
+    /// Set the expected transfer size in bytes (RFC 2349 tsize option)
+    pub fn with_tsize(mut self, tsize: u64) -> TftpResult<Self> {
+        // tsize must be positive (RFC 2349)
+        if tsize == 0 {
+            return Err(TftpError::InvalidPacket("tsize must be positive".to_string()));
+        }
+        self.tsize = Some(tsize);
+        Ok(self)
     }
 }
