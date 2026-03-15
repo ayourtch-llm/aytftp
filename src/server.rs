@@ -501,7 +501,7 @@ async fn handle_wrq(
         }
         
         // Wait for data packets and write to file
-        handle_wrq_data(socket, addr, &handler, effective_block_size, transfers, config).await?;
+        handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
         
         return Ok(());
     }
@@ -545,7 +545,7 @@ async fn handle_wrq(
     }
 
     // Wait for data packets and write to file
-    handle_wrq_data(socket, addr, &handler, effective_block_size, transfers, config).await?;
+    handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
 
     Ok(())
 }
@@ -554,6 +554,7 @@ async fn handle_wrq(
 async fn handle_wrq_data(
     socket: &UdpSocket,
     addr: SocketAddr,
+    filename: &str,
     handler: &PutFileHandler,
     effective_block_size: u16,
     transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
@@ -616,7 +617,7 @@ async fn handle_wrq_data(
 
     // Write the file using the handler
     eprintln!("=== [SERVER] Calling PUT handler ===");
-    match handler(&"temp", &file_data, effective_block_size) {
+    match handler(&filename, &file_data, effective_block_size) {
         Ok(_) => {
             eprintln!("=== [SERVER] PUT handler succeeded ===");
             // Send final ACK using the main socket
