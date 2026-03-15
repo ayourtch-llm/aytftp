@@ -96,10 +96,10 @@ impl TftpPacket {
                 buf.extend_from_slice(data);
             }
             TftpPacket::Ack { block } => {
-                eprintln!("=== [PACKET] Serializing ACK block={} ===", block);
+                tracing::trace!("[PACKET] Serializing ACK block={}", block);
                 buf.put_u16(opcode::ACK);
                 buf.put_u16(*block);
-                eprintln!("=== [PACKET] ACK bytes: {:02x?} ===", &buf[buf.len()-4..]);
+                tracing::trace!("[PACKET] ACK bytes: {:02x?}", &buf[buf.len()-4..]);
             }
             TftpPacket::Error { code, message } => {
                 buf.put_u16(opcode::ERROR);
@@ -122,9 +122,9 @@ impl TftpPacket {
 
     /// Deserialize a packet from bytes
     pub fn from_bytes(data: &[u8]) -> TftpResult<Self> {
-        eprintln!("=== PACKET PARSING ===");
-        eprintln!("Data length: {}", data.len());
-        eprintln!("Data bytes: {:02x?}", data);
+        tracing::info!("=== PACKET PARSING ===");
+        tracing::debug!("Data length: {}", data.len());
+        tracing::trace!("Data bytes: {:02x?}", data);
         
         if data.len() < 2 {
             return Err(TftpError::InvalidPacket("Packet too short".to_string()));
@@ -133,7 +133,7 @@ impl TftpPacket {
         // Skip the 2-byte opcode
         let rest = &data[2..];
         let opcode = u16::from_be_bytes([data[0], data[1]]);
-        eprintln!("Opcode: {} (0x{:04x})", opcode, opcode);
+        tracing::debug!("Opcode: {} (0x{:04x})", opcode, opcode);
 
         let mut buf = BytesMut::from(&data[2..]);
 
@@ -160,32 +160,32 @@ impl TftpPacket {
                 })
             }
             opcode::WRQ => {
-                eprintln!("=== [PACKET] Parsing WRQ... ===");
+                tracing::debug!("[PACKET] Parsing WRQ...");
                 let (filename, mut rest) = get_string(&buf)?;
-                eprintln!("=== [PACKET] filename: {} ===", filename);
+                tracing::debug!("[PACKET] filename: {}", filename);
                 let (mode, mut rest) = get_string(&rest)?;
-                eprintln!("=== [PACKET] mode: {} ===", mode);
+                tracing::debug!("[PACKET] mode: {}", mode);
                 let mut options = Vec::new();
 
                 let mut iteration = 0;
                 while !rest.is_empty() {
                     iteration += 1;
-                    eprintln!("=== [PACKET] Option iteration {} ===", iteration);
-                    eprintln!("  rest: {:02x?}", &rest[..rest.len().min(50)]);
+                    tracing::trace!("[PACKET] Option iteration {}", iteration);
+                    tracing::trace!("  rest: {:02x?}", &rest[..rest.len().min(50)]);
                     let (key, remaining) = get_string(&rest)?;
-                    eprintln!("  key: {}", key);
+                    tracing::trace!("  key: {}", key);
                     if key.is_empty() {
-                        eprintln!("=== [PACKET] Empty key, breaking ===");
+                        tracing::trace!("[PACKET] Empty key, breaking");
                         break;
                     }
                     let (value, remaining2) = get_string(&remaining)?;
-                    eprintln!("  value: {}", value);
-                    eprintln!("  remaining2: {:02x?}", &remaining2[..remaining2.len().min(30)]);
+                    tracing::trace!("  value: {}", value);
+                    tracing::trace!("  remaining2: {:02x?}", &remaining2[..remaining2.len().min(30)]);
                     options.push((key, value));
                     rest = remaining2;
                 }
 
-                eprintln!("=== [PACKET] WRQ parsed: filename={}, mode={}, options={:?} ===", filename, mode, options);
+                tracing::debug!("[PACKET] WRQ parsed: filename={}, mode={}, options={:?}", filename, mode, options);
                 Ok(TftpPacket::Wrq {
                     filename,
                     mode,
@@ -217,22 +217,22 @@ impl TftpPacket {
                 })
             }
             opcode::OACK => {
-                eprintln!("=== [PACKET] Parsing OACK... ===");
+                tracing::debug!("[PACKET] Parsing OACK...");
                 let mut options = Vec::new();
                 let mut remaining = &buf[..];
                 loop {
                     let (key, rest) = get_string(remaining)?;
-                    eprintln!("  OACK key: '{}'", key);
+                    tracing::trace!("  OACK key: '{}'", key);
                     if key.is_empty() {
-                        eprintln!("=== [PACKET] OACK empty key, breaking ===");
+                        tracing::trace!("[PACKET] OACK empty key, breaking");
                         break;
                     }
                     let (value, rest) = get_string(&rest)?;
-                    eprintln!("  OACK value: '{}'", value);
+                    tracing::trace!("  OACK value: '{}'", value);
                     options.push((key, value));
                     remaining = rest;
                 }
-                eprintln!("=== [PACKET] OACK parsed: {:?} ===", options);
+                tracing::debug!("[PACKET] OACK parsed: {:?}", options);
                 Ok(TftpPacket::Oack { options })
             }
             _ => Err(TftpError::InvalidPacket(format!("Unknown opcode: {}", opcode))),
