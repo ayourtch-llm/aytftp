@@ -13,13 +13,14 @@ use aytftp::error::TftpResult;
 use aytftp::server::TftpServer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{broadcast, Mutex};
 use tokio::time::{timeout, Duration};
+use tracing::{debug, error, info};
 
 /// Test handler that tracks concurrent access
 async fn create_test_server_with_logging(
     access_log: Arc<Mutex<Vec<String>>>,
-) -> (TftpServer, SocketAddr) {
+) -> (TftpServer, SocketAddr, broadcast::Receiver<()>) {
     let log_clone = access_log.clone();
     
     let get_handler = move |filename: &str, _block_size: u16| -> TftpResult<Vec<u8>> {
@@ -32,12 +33,31 @@ async fn create_test_server_with_logging(
         Ok(())
     };
     
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+    // Use a specific port for testing
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 18742);
     let server = TftpServer::new(addr)
         .with_get_handler(get_handler)
         .with_put_handler(put_handler);
-    let actual_addr = server.requested_bind_addr();
-    (server, actual_addr)
+    let shutdown_rx = server.shutdown_sender().subscribe();
+    (server, addr, shutdown_rx)
+}
+
+/// Helper to run server in background and return actual address
+async fn run_server_in_background(
+    server: TftpServer,
+) -> (SocketAddr, broadcast::Receiver<()>) {
+    let addr = server.requested_bind_addr();
+    let shutdown_rx = server.shutdown_sender().subscribe();
+    
+    // Spawn the server in the background using the existing serve method
+    tokio::spawn(async move {
+        let _ = server.serve().await;
+    });
+    
+    // Give the server time to start
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    
+    (addr, shutdown_rx)
 }
 
 /// Test 1: Multiple simultaneous file downloads
@@ -46,7 +66,8 @@ async fn test_multiple_simultaneous_downloads() {
     tracing::info!("Test 1: Multiple simultaneous file downloads");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     let mut handles = Vec::new();
     for i in 0..10 {
@@ -71,7 +92,8 @@ async fn test_multiple_simultaneous_uploads() {
     tracing::info!("Test 2: Multiple simultaneous file uploads");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     let mut handles = Vec::new();
     for i in 0..10 {
@@ -96,7 +118,8 @@ async fn test_mixed_concurrent_operations() {
     tracing::info!("Test 3: Mixed concurrent downloads and uploads");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     let mut download_handles = Vec::new();
     let mut upload_handles = Vec::new();
@@ -135,7 +158,8 @@ async fn test_server_multiple_concurrent_clients() {
     tracing::info!("Test 4: Server handling multiple concurrent clients");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log.clone()).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log.clone()).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Spawn multiple clients that access the same file
     let mut handles = Vec::new();
@@ -165,7 +189,8 @@ async fn test_race_conditions() {
     tracing::info!("Test 5: Race conditions during file transfers");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Rapidly create and destroy clients
     for _round in 0..50 {
@@ -182,24 +207,40 @@ async fn test_concurrent_shared_resources() {
     tracing::info!("Test 6: Concurrent access to shared resources");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log.clone()).await;
+    let (server, addr, _shutdown_rx) = create_test_server_with_logging(access_log.clone()).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
+    
+    tracing::info!("Server started on addr: {}", addr);
     
     // All clients access the same resource
     let mut handles = Vec::new();
-    for _i in 0..30 {
+    for i in 0..30 {
         let mut client = TftpClient::new(addr);
         handles.push(tokio::spawn(async move {
-            client.get_file("resource.txt").await
+            let result = client.get_file("resource.txt").await;
+            match &result {
+                Ok(data) => {
+                    tracing::info!("Client {} SUCCESS: {} bytes", i, data.len());
+                }
+                Err(e) => {
+                    tracing::error!("Client {} ERROR: {}", i, e);
+                }
+            }
+            result
         }));
     }
     
+    tracing::info!("Waiting for all clients to complete...");
     let results: Vec<_> = futures::future::join_all(handles).await;
     
     let success_count = results.iter().filter(|r| r.is_ok()).count();
+    let error_count = results.iter().filter(|r| r.is_err()).count();
+    tracing::info!("Success count: {}, Error count: {}", success_count, error_count);
     assert_eq!(success_count, 30, "All concurrent accesses should succeed");
     
     let log = access_log.lock().await;
     let count = log.iter().filter(|s| s.as_str() == "resource.txt").count();
+    tracing::info!("Log count: {}, Log contents: {:?}", count, log);
     assert_eq!(count, 30, "Resource should be accessed 30 times");
     
     tracing::info!("Successfully handled 30 concurrent accesses to shared resource");
@@ -211,7 +252,8 @@ async fn test_client_config_thread_safety() {
     tracing::info!("Test 7: Thread safety of client configuration");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Create multiple clients with different configurations
     let mut handles = Vec::new();
@@ -238,7 +280,8 @@ async fn test_concurrent_block_acks() {
     tracing::info!("Test 8: Concurrent block ACKs");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Simulate many small transfers that involve block ACKs
     let mut handles = Vec::new();
@@ -263,7 +306,8 @@ async fn test_multiple_clients_same_port() {
     tracing::info!("Test 9: Multiple clients connecting to same server port");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // All clients connect to the exact same port
     let mut handles = Vec::new();
@@ -288,7 +332,8 @@ async fn test_concurrent_option_negotiation() {
     tracing::info!("Test 10: Concurrent option negotiation");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Create clients with different block sizes (option negotiation)
     let mut handles = Vec::new();
@@ -317,7 +362,8 @@ async fn test_server_stress_many_clients() {
     tracing::info!("Test 11: Server stress test with many clients");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Create 100 concurrent clients
     let mut handles = Vec::new();
@@ -350,7 +396,8 @@ async fn test_concurrent_client_creation_destruction() {
     tracing::info!("Test 12: Concurrent client creation and destruction");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Rapidly create and drop clients
     for round in 0..10 {
@@ -375,7 +422,8 @@ async fn test_concurrent_varying_sizes() {
     tracing::info!("Test 13: Concurrent transfers with varying sizes");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     let mut handles = Vec::new();
     for i in 0..20 {
@@ -402,7 +450,8 @@ async fn test_concurrent_error_handling() {
     
     // Test that errors don't cascade or affect other concurrent operations
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     let mut handles = Vec::new();
     for i in 0..20 {
@@ -427,7 +476,8 @@ async fn test_long_running_concurrent_transfers() {
     tracing::info!("Test 15: Long-running concurrent transfers");
     
     let access_log = Arc::new(Mutex::new(Vec::new()));
-    let (_server, addr) = create_test_server_with_logging(access_log).await;
+    let (server, _addr, _shutdown_rx) = create_test_server_with_logging(access_log).await;
+    let (addr, _shutdown_rx) = run_server_in_background(server).await;
     
     // Create several long-running transfers
     let mut handles = Vec::new();

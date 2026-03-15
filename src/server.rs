@@ -188,6 +188,11 @@ impl TftpServer {
         self.requested_bind_addr
     }
 
+    /// Get the actual bound address (after socket is created)
+    pub fn actual_bind_addr(&self) -> Option<SocketAddr> {
+        self.actual_bind_addr
+    }
+
     /// Return a shutdown sender for graceful shutdown
     pub fn shutdown_sender(&self) -> broadcast::Sender<()> {
         self.shutdown_tx.clone()
@@ -320,6 +325,44 @@ async fn handle_rrq(
             TftpError::Io(e)
         })?;
         debug!("OACK sent successfully");
+        
+        // RFC 2347: After sending OACK, the client will send ACK block 0
+        // We need to receive and acknowledge this ACK before proceeding
+        debug!("Waiting for ACK block 0 from client");
+        
+        let mut recv_buf = [0u8; 65535];
+        match timeout(
+            Duration::from_millis(config.timeout_secs() as u64 * 1000),
+            socket.recv_from(&mut recv_buf),
+        )
+        .await
+        {
+            Ok(Ok((len, _))) => {
+                let ack_packet = TftpPacket::from_bytes(&recv_buf[..len])?;
+                match ack_packet {
+                    TftpPacket::Ack { block: 0 } => {
+                        debug!("Received ACK block 0 as expected");
+                    }
+                    TftpPacket::Ack { block } => {
+                        error!("Expected ACK block 0, got block {}", block);
+                        return Err(TftpError::InvalidPacket(format!("Expected ACK block 0, got block {}", block)));
+                    }
+                    _ => {
+                        error!("Expected ACK packet, got {:?}", ack_packet);
+                        return Err(TftpError::InvalidPacket(format!("Expected ACK packet, got {:?}", ack_packet)));
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                error!("Receive error during ACK block 0: {}", e);
+                return Err(e.into());
+            }
+            Err(_) => {
+                error!("Timeout waiting for ACK block 0");
+                return Err(TftpError::Timeout);
+            }
+        }
+        debug!("ACK block 0 received successfully, proceeding with transfer");
     }
 
     // Register the transfer at the START of the transfer

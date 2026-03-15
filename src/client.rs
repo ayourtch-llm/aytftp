@@ -153,6 +153,13 @@ impl TftpClient {
                                 _ => {}
                             }
                         }
+                        
+                        // RFC 2347: After OACK, client must send ACK block 0
+                        debug!("Sending ACK block 0 after OACK");
+                        let ack = TftpPacket::Ack { block: 0 };
+                        let ack_bytes = ack.to_bytes();
+                        socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                        debug!("ACK block 0 sent successfully");
                     } else {
                         debug!("Expected OACK, got {:?}", packet);
                     }

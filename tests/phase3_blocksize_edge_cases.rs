@@ -10,19 +10,37 @@
 use aytftp::client::TftpClient;
 use aytftp::error::{TftpError, TftpResult};
 use aytftp::server::TftpServer;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+/// Helper to get a unique port for testing
+fn get_unique_port() -> u16 {
+    use std::net::TcpListener;
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
 
 /// Helper to create a TftpServer on a random port
 async fn create_test_server(
     get_handler: fn(&str, u16) -> TftpResult<Vec<u8>>,
     put_handler: fn(&str, &[u8], u16) -> TftpResult<()>,
-) -> (TftpServer, SocketAddr) {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+) -> (SocketAddr, tokio::task::JoinHandle<()>, broadcast::Sender<()>) {
+    let port = get_unique_port();
+    let addr = SocketAddr::new("127.0.0.1".parse().unwrap(), port);
     let server = TftpServer::new(addr)
         .with_get_handler(get_handler)
         .with_put_handler(put_handler);
+    
+    let shutdown_tx = server.shutdown_sender();
     let actual_addr = server.requested_bind_addr();
-    (server, actual_addr)
+    
+    let handle = tokio::spawn(async move {
+        let _ = server.serve().await;
+    });
+    
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    
+    (actual_addr, handle, shutdown_tx)
 }
 
 /// Test 1: Minimum blocksize (8 bytes)
@@ -40,7 +58,7 @@ async fn test_minimum_blocksize() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(8)
@@ -70,7 +88,7 @@ async fn test_maximum_blocksize() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(65464)
@@ -136,7 +154,7 @@ async fn test_default_blocksize() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("test.txt").await;
@@ -162,7 +180,7 @@ async fn test_blocksize_negotiation_success() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(1024)
@@ -194,7 +212,7 @@ async fn test_blocksize_negotiation_failure() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(10000)
@@ -228,7 +246,7 @@ async fn test_large_file_small_blocksize() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(64)
@@ -258,7 +276,7 @@ async fn test_exact_multiple_blocksize() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(512)
@@ -288,7 +306,7 @@ async fn test_one_byte_over_blocksize_multiple() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_block_size(512)

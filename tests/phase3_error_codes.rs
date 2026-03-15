@@ -14,21 +14,37 @@ use aytftp::client::TftpClient;
 use aytftp::error::{TftpError, TftpResult};
 use aytftp::server::TftpServer;
 use aytftp::error_codes;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::sync::broadcast;
+
+/// Helper to get a unique port for testing
+fn get_unique_port() -> u16 {
+    use std::net::TcpListener;
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
 
 /// Helper to create a TftpServer on a random port
 async fn create_test_server(
     get_handler: fn(&str, u16) -> TftpResult<Vec<u8>>,
     put_handler: fn(&str, &[u8], u16) -> TftpResult<()>,
-) -> (TftpServer, SocketAddr) {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+) -> (SocketAddr, tokio::task::JoinHandle<()>, broadcast::Sender<()>) {
+    let port = get_unique_port();
+    let addr = SocketAddr::new("127.0.0.1".parse().unwrap(), port);
     let server = TftpServer::new(addr)
         .with_get_handler(get_handler)
         .with_put_handler(put_handler);
+    
+    let shutdown_tx = server.shutdown_sender();
     let actual_addr = server.requested_bind_addr();
-    (server, actual_addr)
+    
+    let handle = tokio::spawn(async move {
+        let _ = server.serve().await;
+    });
+    
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    
+    (actual_addr, handle, shutdown_tx)
 }
 
 /// Test 1: FILE_NOT_FOUND error (error code 1)
@@ -45,7 +61,7 @@ async fn test_file_not_found_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("nonexistent.txt").await;
@@ -75,7 +91,7 @@ async fn test_access_violation_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("protected.txt").await;
@@ -105,7 +121,7 @@ async fn test_disk_full_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("largefile.txt").await;
@@ -135,7 +151,7 @@ async fn test_illegal_operation_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("unsupported.txt").await;
@@ -165,7 +181,7 @@ async fn test_unknown_transfer_id_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("invalid.txt").await;
@@ -195,7 +211,7 @@ async fn test_file_already_exists_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("existing.txt").await;
@@ -225,7 +241,7 @@ async fn test_no_such_user_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("unauthorized.txt").await;
@@ -255,7 +271,7 @@ async fn test_option_negotiation_failed_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_support_options(false)
@@ -288,7 +304,7 @@ async fn test_not_defined_error() {
         Ok(())
     }
     
-    let (_server, addr) = create_test_server(handler, put_handler).await;
+    let (addr, _handle, _shutdown_tx) = create_test_server(handler, put_handler).await;
     
     let mut client = TftpClient::new(addr);
     let result = client.get_file("undefined.txt").await;
