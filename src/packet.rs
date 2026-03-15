@@ -131,7 +131,7 @@ impl TftpPacket {
         }
 
         // Skip the 2-byte opcode
-        let rest = &data[2..];
+        let _rest = &data[2..];
         let opcode = u16::from_be_bytes([data[0], data[1]]);
         tracing::debug!("Opcode: {} (0x{:04x})", opcode, opcode);
 
@@ -139,7 +139,7 @@ impl TftpPacket {
 
         match opcode {
             opcode::RRQ => {
-                let (filename, mut rest) = get_string(&buf)?;
+                let (filename, rest) = get_string(&buf)?;
                 let (mode, mut rest) = get_string(&rest)?;
                 let mut options = Vec::new();
 
@@ -161,7 +161,7 @@ impl TftpPacket {
             }
             opcode::WRQ => {
                 tracing::debug!("[PACKET] Parsing WRQ...");
-                let (filename, mut rest) = get_string(&buf)?;
+                let (filename, rest) = get_string(&buf)?;
                 tracing::debug!("[PACKET] filename: {}", filename);
                 let (mode, mut rest) = get_string(&rest)?;
                 tracing::debug!("[PACKET] mode: {}", mode);

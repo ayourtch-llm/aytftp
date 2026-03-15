@@ -44,7 +44,9 @@ fn default_put_handler(_filename: &str, _data: &[u8], _block_size: u16) -> TftpR
 async fn test_connection_refused() {
     tracing::info!("Test 1: Connection refused - server not running");
     
-    let mut client = TftpClient::new("127.0.0.1:55555".parse().unwrap());
+    let mut client = TftpClient::new("127.0.0.1:55555".parse().unwrap())
+        .with_timeout(1)
+        .unwrap();
     
     let result = client.get_file("nonexistent.txt").await;
     
@@ -85,7 +87,7 @@ async fn test_file_not_found() {
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(2)
+        .with_timeout(1) // Reduced from 2s to 1s
         .unwrap();
     
     let result = client.get_file("this_file_does_not_exist.txt").await;
@@ -112,7 +114,9 @@ async fn test_access_denied() {
         // server.serve().await.unwrap();
     });
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from 2s to 1s
+        .unwrap();
     
     let result = client.put_file("/etc/passwd", b"malicious content").await;
     
@@ -138,7 +142,7 @@ async fn test_illegal_operation_invalid_mode() {
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(2)
+        .with_timeout(1) // Reduced from 2s to 1s
         .unwrap();
     
     // Use octet mode which is valid, but server will return illegal operation
@@ -164,7 +168,7 @@ async fn test_unknown_opcode() {
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(2)
+        .with_timeout(1) // Reduced from 2s to 1s
         .unwrap();
     
     // Server will return protocol error which simulates unknown opcode
@@ -230,7 +234,9 @@ async fn test_transfer_aborted() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("transient.txt").await;
     
@@ -252,7 +258,9 @@ async fn test_transfer_aborted() {
 async fn test_network_unreachable() {
     tracing::info!("Test 10: Network unreachable error");
     
-    let mut client = TftpClient::new("10.255.255.1:69".parse().unwrap());
+    let mut client = TftpClient::new("10.255.255.1:69".parse().unwrap())
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("test.txt").await;
     
@@ -274,7 +282,9 @@ async fn test_write_to_nonexistent_directory() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.put_file("/nonexistent/directory/file.txt", b"data").await;
     
@@ -299,7 +309,9 @@ async fn test_empty_filename() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("").await;
     
@@ -324,7 +336,9 @@ async fn test_filename_with_null_bytes() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("test\x00file.txt").await;
     
@@ -349,12 +363,12 @@ async fn test_concurrent_transfer_errors() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    // Create multiple clients for concurrent tests
-    let mut client1 = TftpClient::new(addr);
-    let mut client2 = TftpClient::new(addr);
-    let mut client3 = TftpClient::new(addr);
-    let mut client4 = TftpClient::new(addr);
-    let mut client5 = TftpClient::new(addr);
+    // Create multiple clients for concurrent tests with reduced timeout
+    let mut client1 = TftpClient::new(addr).with_timeout(1).unwrap();
+    let mut client2 = TftpClient::new(addr).with_timeout(1).unwrap();
+    let mut client3 = TftpClient::new(addr).with_timeout(1).unwrap();
+    let mut client4 = TftpClient::new(addr).with_timeout(1).unwrap();
+    let mut client5 = TftpClient::new(addr).with_timeout(1).unwrap();
     
     let (r1, r2, r3, r4, r5) = tokio::join!(
         client1.get_file("concurrent_test.txt"),
@@ -438,7 +452,9 @@ async fn test_shutdown_error() {
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     drop(_server);
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("test.txt").await;
     
@@ -460,7 +476,9 @@ async fn test_disk_full_error() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.put_file("/full/disk/file.txt", b"data").await;
     
@@ -485,7 +503,9 @@ async fn test_unknown_transfer_id() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.get_file("test.txt").await;
     
@@ -507,7 +527,9 @@ async fn test_file_already_exists() {
     
     let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
     
-    let mut client = TftpClient::new(addr);
+    let mut client = TftpClient::new(addr)
+        .with_timeout(1) // Reduced from default to 1s
+        .unwrap();
     
     let result = client.put_file("existing.txt", b"data").await;
     

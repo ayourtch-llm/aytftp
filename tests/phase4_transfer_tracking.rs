@@ -38,7 +38,7 @@ async fn test_initial_transfer_count() {
         Ok(())
     }
     
-    let (server, addr) = create_test_server(handler, put_handler).await;
+    let (server, _addr) = create_test_server(handler, put_handler).await;
     
     let count = server.active_transfer_count().await;
     assert_eq!(count, 0, "Initial transfer count should be zero");
@@ -56,9 +56,8 @@ async fn test_transfer_count_during_transfer() {
     ).await;
     
     // Start a transfer in a separate task
-    let server_clone = server.clone();
     let handle = tokio::spawn(async move {
-        let mut client = TftpClient::new(addr);
+        let mut client = TftpClient::new(addr).with_timeout(1).unwrap();
         client.get_file("test.txt").await
     });
     
@@ -79,7 +78,7 @@ async fn test_transfer_count_during_transfer() {
 async fn test_transfer_info_structure() {
     tracing::info!("Test: Transfer info structure");
     
-    let (server, addr) = create_test_server(
+    let (server, _addr) = create_test_server(
         |_, _| Ok(vec![0u8; 100]),
         |_, _, _| Ok(())
     ).await;
@@ -104,14 +103,14 @@ async fn test_multiple_simultaneous_transfers() {
     let mut handles = vec![];
     for i in 0..3 {
         let handle = tokio::spawn(async move {
-            let mut client = TftpClient::new(addr);
+            let mut client = TftpClient::new(addr).with_timeout(1).unwrap();
             let _ = client.get_file(&format!("test{}.txt", i)).await;
         });
         handles.push(handle);
     }
     
     // Give transfers time to start and register
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     
     let count = server.active_transfer_count().await;
     tracing::info!("Active transfers during concurrent transfers: {}", count);
@@ -141,7 +140,7 @@ async fn test_multiple_simultaneous_transfers() {
 async fn test_transfer_state_information() {
     tracing::info!("Test: Transfer state contains correct information");
     
-    let (server, addr) = create_test_server(
+    let (server, _addr) = create_test_server(
         |_, _| Ok(vec![0u8; 100]),
         |_, _, _| Ok(())
     ).await;
@@ -165,7 +164,9 @@ async fn test_transfer_tracking_with_blocksize() {
     let mut client = TftpClient::new(addr)
         .with_block_size(1024)
         .unwrap()
-        .with_support_options(true);
+        .with_support_options(true)
+        .with_timeout(1)
+        .unwrap();
     
     let _ = client.get_file("test.txt").await;
     

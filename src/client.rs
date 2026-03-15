@@ -17,6 +17,7 @@ use crate::packet::TftpPacket;
 /// Provides a Tokio-based async TFTP client that can connect to
 /// any TFTP server on IPv4 or IPv6 networks.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub struct TftpClient {
     /// Server address
     server_addr: SocketAddr,
@@ -99,6 +100,7 @@ impl TftpClient {
         // Buffers for receiving
         let mut recv_buf = [0u8; 65535];
         let mut file_data = Vec::new();
+        #[allow(unused_assignments)]
         let mut effective_block_size = self.config.block_size();
 
         debug!("Sending RRQ request, bytes: {:02x?}", &request_bytes[..request_bytes.len().min(100)]);
@@ -111,9 +113,11 @@ impl TftpClient {
                 return Err(TftpError::Timeout);
             }
 
+            eprintln!("[CLIENT] Sending RRQ to {}", self.server_addr);
             debug!("Sending RRQ to {}", self.server_addr);
             socket.send_to(&request_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
             debug!("RRQ sent successfully");
+            eprintln!("[CLIENT] RRQ sent successfully");
             break; // Only send once
         }
 
@@ -192,10 +196,12 @@ impl TftpClient {
                     
                     match packet {
                         TftpPacket::Data { block, data } => {
+                            eprintln!("[CLIENT] Received DATA block={}, size={} bytes", block, data.len());
                             debug!("Received DATA block={}, size={} bytes", block, data.len());
                             
                             // Check if this is the final empty packet
                             if data.is_empty() {
+                                eprintln!("[CLIENT] Received final empty packet");
                                 debug!("Received final empty packet");
                                 break;
                             }
@@ -205,8 +211,10 @@ impl TftpClient {
                             // Send ACK for this block
                             let ack = TftpPacket::Ack { block };
                             let ack_bytes = ack.to_bytes();
+                            eprintln!("[CLIENT] Sending ACK for block {}", block);
                             debug!("Sending ACK for block {}", block);
                             socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                            eprintln!("[CLIENT] ACK sent for block {}", block);
                             debug!("ACK sent");
                             
                             // Continue to next block
@@ -387,7 +395,7 @@ impl TftpClient {
         &self,
         socket: &UdpSocket,
         data: &[u8],
-        mut effective_block_size: u16,
+        effective_block_size: u16,
         mut current_block: u16,
     ) -> TftpResult<()> {
         let mut offset = 0;
