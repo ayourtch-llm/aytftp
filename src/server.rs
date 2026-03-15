@@ -151,8 +151,8 @@ impl TftpServer {
                                 &config,
                                 &get_handler,
                                 &put_handler,
-                            )
-                            .await {
+                                &transfers,
+                            ).await {
                                 error!("Error handling request: {}", e);
                             }
                         }
@@ -201,6 +201,7 @@ async fn handle_request_with_socket(
     config: &TftpConfig,
     get_handler: &Option<GetFileHandler>,
     put_handler: &Option<PutFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
     debug!("handle_request_with_socket called");
     debug!("Received {} bytes from {}", data.len(), addr);
@@ -216,7 +217,7 @@ async fn handle_request_with_socket(
             options,
         } => {
             debug!("RRQ: filename={}, mode={}, options={:?}", filename, mode, options);
-            handle_rrq(socket, addr, filename, mode, options, config, get_handler).await
+            handle_rrq(socket, addr, filename, mode, options, config, get_handler, transfers).await
         },
         TftpPacket::Wrq {
             filename,
@@ -224,15 +225,15 @@ async fn handle_request_with_socket(
             options,
         } => {
             debug!("WRQ: filename={}, mode={}, options={:?}", filename, mode, options);
-            handle_wrq(socket, addr, filename, mode, options, config, put_handler).await
+            handle_wrq(socket, addr, filename, mode, options, config, put_handler, transfers).await
         },
-        TftpPacket::Data { block, .. } => {
-            debug!("DATA: block={}", block);
-            handle_data(socket, addr, block).await
+        TftpPacket::Data { block, data } => {
+            debug!("DATA: block={}, data_len={}", block, data.len());
+            handle_data(socket, addr, block, data, config, transfers).await
         }
         TftpPacket::Ack { block } => {
             debug!("ACK: block={}", block);
-            handle_ack(socket, addr, block).await
+            handle_ack(socket, addr, block, config, transfers).await
         }
         TftpPacket::Error { code, message } => {
             debug!("Received error from {}: {} - {}", addr, code, message);
@@ -254,6 +255,7 @@ async fn handle_rrq(
     options: Vec<(String, String)>,
     config: &TftpConfig,
     get_handler: &Option<GetFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
     debug!("RRQ handler called");
     debug!("filename: {}", filename);
@@ -407,19 +409,19 @@ async fn handle_rrq(
         }
     }
 
-    // Register the transfer (disabled - transfers tracking unused)
-    // {
-    //     let mut transfers = transfers.lock().await;
-    //     transfers.insert(
-    //         addr.port(),
-    //         TransferState {
-    //             remote_addr: addr,
-    //             remote_port: addr.port(),
-    //             last_activity: std::time::Instant::now(),
-    //             block_size: effective_block_size,
-    //         },
-    //     );
-    // }
+    // Register the transfer
+    {
+        let mut transfers = transfers.lock().await;
+        transfers.insert(
+            addr.port(),
+            TransferState {
+                remote_addr: addr,
+                remote_port: addr.port(),
+                last_activity: std::time::Instant::now(),
+                block_size: effective_block_size,
+            },
+        );
+    }
 
     debug!("RRQ handler complete");
     Ok(())
@@ -434,6 +436,7 @@ async fn handle_wrq(
     options: Vec<(String, String)>,
     config: &TftpConfig,
     put_handler: &Option<PutFileHandler>,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
     debug!("WRQ handler called");
     debug!("filename: {}", filename);
@@ -489,22 +492,22 @@ async fn handle_wrq(
         })?;
         debug!("OACK sent successfully");
         
-        // Register the transfer (disabled - transfers tracking unused)
-        // {
-        //     let mut transfers = transfers.lock().await;
-        //     transfers.insert(
-        //         addr.port(),
-        //         TransferState {
-        //             remote_addr: addr,
-        //             remote_port: addr.port(),
-        //             last_activity: std::time::Instant::now(),
-        //             block_size: effective_block_size,
-        //         },
-        //     );
-        // }
+        // Register the transfer
+        {
+            let mut transfers = transfers.lock().await;
+            transfers.insert(
+                addr.port(),
+                TransferState {
+                    remote_addr: addr,
+                    remote_port: addr.port(),
+                    last_activity: std::time::Instant::now(),
+                    block_size: effective_block_size,
+                },
+            );
+        }
         
         // Wait for data packets and write to file
-        handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, config).await?;
+        handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
         
         return Ok(());
     }
@@ -533,22 +536,22 @@ async fn handle_wrq(
     
     debug!("ACK sent successfully");
 
-    // Register the transfer (disabled - transfers tracking unused)
-    // {
-    //     let mut transfers = transfers.lock().await;
-    //     transfers.insert(
-    //         addr.port(),
-    //         TransferState {
-    //             remote_addr: addr,
-    //             remote_port: addr.port(),
-    //             last_activity: std::time::Instant::now(),
-    //             block_size: effective_block_size,
-    //         },
-    //     );
-    // }
+    // Register the transfer
+    {
+        let mut transfers = transfers.lock().await;
+        transfers.insert(
+            addr.port(),
+            TransferState {
+                remote_addr: addr,
+                remote_port: addr.port(),
+                last_activity: std::time::Instant::now(),
+                block_size: effective_block_size,
+            },
+        );
+    }
 
     // Wait for data packets and write to file
-    handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, config).await?;
+    handle_wrq_data(socket, addr, &filename, &handler, effective_block_size, transfers, config).await?;
 
     Ok(())
 }
@@ -560,6 +563,7 @@ async fn handle_wrq_data(
     filename: &str,
     handler: &PutFileHandler,
     effective_block_size: u16,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
     config: &TftpConfig,
 ) -> TftpResult<()> {
     // Wait for data packets and write to file
@@ -652,6 +656,9 @@ async fn handle_data(
     socket: &UdpSocket,
     addr: SocketAddr,
     block: u16,
+    _data: Vec<u8>,
+    _config: &TftpConfig,
+    _transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
     // Data received, send ACK
     let ack = TftpPacket::Ack { block };
@@ -665,6 +672,8 @@ async fn handle_ack(
     socket: &UdpSocket,
     addr: SocketAddr,
     block: u16,
+    config: &TftpConfig,
+    transfers: &Arc<Mutex<HashMap<u16, TransferState>>>,
 ) -> TftpResult<()> {
     debug!("ACK received for block {}", block);
     // Ack is just acknowledged, no further action needed here
