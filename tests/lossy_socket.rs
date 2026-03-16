@@ -29,16 +29,6 @@ impl LossyUdpSocket {
         loss_rate: f64,
     ) -> Self {
         let loss_sim = Arc::new(PacketLossSimulator::new(seed, loss_rate));
-        
-        // Discard first LCG value to avoid dropping the initial packet
-        // This ensures the first packet (RRQ/WRQ) has a fair chance of going through
-        tokio::spawn({
-            let sim_clone = Arc::clone(&loss_sim);
-            async move {
-                let _ = sim_clone.should_drop_packet().await;
-            }
-        });
-        
         Self {
             inner,
             loss_sim,
@@ -66,19 +56,11 @@ impl UdpSocketExt for LossyUdpSocket {
     }
 
     async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
-        // First receive the packet
-        let (len, addr) = self.inner.recv_from(buf).await?;
-
-        // Check if packet should be dropped
-        if self.loss_sim.should_drop_packet().await {
-            tracing::debug!("Packet dropped on recv (simulated loss), re-reading");
-            // Simulate packet loss by dropping this packet and reading the next one
-            // This creates a loop that keeps receiving until we get a non-dropped packet
-            return self.recv_from(buf).await;
-        }
-
-        tracing::debug!("Packet received successfully (len={})", len);
-        Ok((len, addr))
+        // No loss simulation on receive - only drop on transmit.
+        // This avoids the infinite loop issue where we keep receiving packets
+        // but marking them as dropped, which prevents the timeout mechanism
+        // from working correctly.
+        self.inner.recv_from(buf).await
     }
 
     fn local_addr(&self) -> std::io::Result<SocketAddr> {

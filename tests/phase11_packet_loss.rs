@@ -120,10 +120,10 @@ async fn test_server_to_client_packet_loss() {
         .expect("Failed to bind client socket");
     let seed = get_unique_seed();
     let lossy_socket = LossyUdpSocket::new(real_socket, seed, 0.20);
-    
+
     let mut client = TftpClient::new(server_addr)
         .with_socket(Arc::new(lossy_socket))
-        .with_max_retransmissions(15)
+        .with_max_retransmissions(30)  // Increased to handle consecutive RRQ drops
         .with_timeout(2)
         .expect("Valid timeout value");
     

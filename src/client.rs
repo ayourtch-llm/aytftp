@@ -105,16 +105,20 @@ impl TftpClient {
 
         // Set a 10-second deadline for this operation
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        
+
         // Buffers for receiving
         let mut recv_buf = [0u8; 65535];
         let mut file_data = Vec::new();
         #[allow(unused_assignments)]
         let mut effective_block_size = self.config.block_size();
+        // Track the last block number we've successfully received and ACKed
+        // This is needed to handle duplicate DATA packets per RFC 1350
+        let mut last_received_block: Option<u16> = None;
 
         debug!("Sending RRQ request, bytes: {:02x?}", &request_bytes[..request_bytes.len().min(100)]);
 
-        // Send request once
+        // Send RRQ and wait for response (OACK or first DATA) with retries
+        let mut received_oack = false;
         loop {
             // Check if deadline has arrived
             if tokio::time::Instant::now() > deadline {
@@ -122,68 +126,85 @@ impl TftpClient {
                 return Err(TftpError::Timeout);
             }
 
-            eprintln!("[CLIENT] Sending RRQ to {}", self.server_addr);
+            eprintln!("[CLIENT] Sending RRQ to {} (retry {})", self.server_addr, retries);
             debug!("Sending RRQ to {}", self.server_addr);
             socket.send_to(&request_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
             debug!("RRQ sent successfully");
             eprintln!("[CLIENT] RRQ sent successfully");
-            break; // Only send once
-        }
 
-        // Handle OACK if options are supported
-        if self.config.support_options && !options.is_empty() {
-            debug!("Waiting for OACK");
-            match timeout(
+            // Wait for OACK (if options supported) or DATA
+            let response = timeout(
                 Duration::from_millis(self.config.timeout_secs() as u64 * 1000),
                 socket.recv_from(&mut recv_buf),
-            )
-            .await
-            {
+            ).await;
+
+            match response {
                 Ok(Ok((len, _))) => {
                     debug!("Received {} bytes, packet: {:02x?}", len, &recv_buf[..len.min(100)]);
-                    
+
                     let packet = TftpPacket::from_bytes(&recv_buf[..len])?;
                     debug!("Parsed packet: {:?}", packet);
-                    
-                    if let TftpPacket::Oack { options: ack_options } = packet {
-                        debug!("Received OACK: {:?}", ack_options);
-                        
-                        // Parse acknowledged options
-                        for (key, value) in &ack_options {
-                            let k_lower = key.to_lowercase();
-                            match k_lower.as_str() {
-                                "blksize" => {
-                                    if let Ok(bs) = value.parse::<u16>() {
-                                        effective_block_size = bs;
-                                        debug!("Negotiated block size: {}", effective_block_size);
+
+                    match packet {
+                        TftpPacket::Oack { options: ack_options } => {
+                            debug!("Received OACK: {:?}", ack_options);
+
+                            // Parse acknowledged options
+                            for (key, value) in &ack_options {
+                                let k_lower = key.to_lowercase();
+                                match k_lower.as_str() {
+                                    "blksize" => {
+                                        if let Ok(bs) = value.parse::<u16>() {
+                                            effective_block_size = bs;
+                                            debug!("Negotiated block size: {}", effective_block_size);
+                                        }
                                     }
-                                }
-                                "tsize" => {
-                                    if let Ok(size) = value.parse::<u64>() {
-                                        debug!("Negotiated tsize: {} bytes", size);
+                                    "tsize" => {
+                                        if let Ok(size) = value.parse::<u64>() {
+                                            debug!("Negotiated tsize: {} bytes", size);
+                                        }
                                     }
+                                    _ => {}
                                 }
-                                _ => {}
                             }
+
+                            // RFC 2347: After OACK, client must send ACK block 0
+                            debug!("Sending ACK block 0 after OACK");
+                            let ack = TftpPacket::Ack { block: 0 };
+                            let ack_bytes = ack.to_bytes();
+                            socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                            debug!("ACK block 0 sent successfully");
+                            received_oack = true;
+                            break; // Got OACK, proceed to DATA loop
                         }
-                        
-                        // RFC 2347: After OACK, client must send ACK block 0
-                        debug!("Sending ACK block 0 after OACK");
-                        let ack = TftpPacket::Ack { block: 0 };
-                        let ack_bytes = ack.to_bytes();
-                        socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
-                        debug!("ACK block 0 sent successfully");
-                    } else {
-                        debug!("Expected OACK, got {:?}", packet);
+                        TftpPacket::Data { .. } => {
+                            // Server sent DATA directly (no option negotiation)
+                            // The packet is already in recv_buf, will be processed in DATA loop
+                            debug!("Received DATA (no OACK), proceeding to data transfer");
+                            break;
+                        }
+                        TftpPacket::Error { code, message } => {
+                            error!("Received ERROR: {} - {}", code, message);
+                            return Err(TftpError::from_tftp_packet(code, &message));
+                        }
+                        _ => {
+                            warn!("Unexpected response to RRQ: {:?}", packet);
+                            // Continue waiting
+                        }
                     }
                 }
                 Ok(Err(e)) => {
-                    error!("Receive error during OACK: {}", e);
+                    error!("Receive error: {}", e);
                     return Err(e.into());
                 }
                 Err(_) => {
-                    warn!("Timeout waiting for OACK, continuing with default");
-                    // No OACK received, continue with default block size
+                    // Timeout, retry
+                    retries += 1;
+                    warn!("RRQ timeout, retry {}/{}", retries, max_retries);
+                    if retries >= max_retries {
+                        return Err(TftpError::Timeout);
+                    }
+                    // Continue loop to resend RRQ
                 }
             }
         }
@@ -207,7 +228,22 @@ impl TftpClient {
                         TftpPacket::Data { block, data } => {
                             eprintln!("[CLIENT] Received DATA block={}, size={} bytes", block, data.len());
                             debug!("Received DATA block={}, size={} bytes", block, data.len());
-                            
+
+                            // Check for duplicate DATA packet (RFC 1350)
+                            // If we receive a block we've already processed, resend the ACK
+                            // This handles the case where our ACK was lost and server retransmitted
+                            let is_duplicate = last_received_block.map_or(false, |last| block <= last);
+
+                            if is_duplicate {
+                                warn!("Received duplicate DATA block={}, resending ACK", block);
+                                let ack = TftpPacket::Ack { block };
+                                let ack_bytes = ack.to_bytes();
+                                socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                                debug!("Resent ACK for duplicate block {}", block);
+                                // Continue waiting for next block
+                                continue;
+                            }
+
                             // Check if this is the final empty packet (RFC 1350)
                             // Per RFC 1350: "A data packet of less than 512 bytes signals termination of a transfer"
                             // An empty packet (0 bytes) is sent when file is exact multiple of block_size
@@ -222,9 +258,10 @@ impl TftpClient {
                                 eprintln!("[CLIENT] ACK sent for final empty block {}", block);
                                 break;
                             }
-                            
+
                             file_data.extend_from_slice(&data);
-                            
+                            last_received_block = Some(block);
+
                             // Send ACK for this block
                             let ack = TftpPacket::Ack { block };
                             let ack_bytes = ack.to_bytes();
@@ -233,7 +270,7 @@ impl TftpClient {
                             socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
                             eprintln!("[CLIENT] ACK sent for block {}", block);
                             debug!("ACK sent");
-                            
+
                             // Continue to next block
                             continue;
                         }
@@ -270,6 +307,14 @@ impl TftpClient {
                         return Err(TftpError::Timeout);
                     }
                     warn!("Request timeout, retry {} / {}", retries, max_retries);
+                    // Per RFC 1350: resend the last ACK to prompt server retransmission
+                    if let Some(last_block) = last_received_block {
+                        debug!("Timeout: resending ACK for block {}", last_block);
+                        let ack = TftpPacket::Ack { block: last_block };
+                        let ack_bytes = ack.to_bytes();
+                        socket.send_to(&ack_bytes, self.server_addr).await.map_err(|e| TftpError::Io(e))?;
+                        debug!("Resent ACK for block {} after timeout", last_block);
+                    }
                     // Continue waiting for next packet
                 }
             }
