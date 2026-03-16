@@ -371,7 +371,15 @@ async fn handle_rrq(
 
     // Parse options
     let options_config = TftpPacket::parse_options(&options);
-    let effective_block_size = options_config.block_size();
+    // RFC 2348: Server blocksize must be ≤ client request (negotiate down only).
+    // If client requested blksize via options, use it directly (already validated
+    // to be in the 8-65464 range). config.block_size is the default for non-negotiated transfers.
+    let client_block_size = options_config.block_size();
+    let effective_block_size = if options.iter().any(|(k, _)| k.to_lowercase() == "blksize") {
+        client_block_size
+    } else {
+        config.block_size()
+    };
 
     // Check if handler is available
     let handler = get_handler.as_ref().ok_or_else(|| {
@@ -381,28 +389,7 @@ async fn handle_rrq(
         )
     })?;
 
-    // If client requested options and we support them, send OACK
-    if config.support_options && !options.is_empty() {
-        debug!("Sending OACK with negotiated options");
-        let mut oack_options = vec![
-            ("blksize".to_string(), effective_block_size.to_string()),
-        ];
-        
-        // Add tsize option if client requested it (RFC 2349)
-        if let Some(tsize) = config.tsize() {
-            oack_options.push(("tsize".to_string(), tsize.to_string()));
-        }
-        
-        let oack = TftpPacket::Oack { options: oack_options };
-        let oack_bytes = oack.to_bytes();
-        socket.send_to(&oack_bytes, addr).await.map_err(|e| {
-            error!("OACK SEND ERROR: {}", e);
-            TftpError::Io(e)
-        })?;
-        debug!("OACK sent successfully");
-    }
-
-    // Try to read the file
+    // Try to read the file BEFORE sending OACK
     eprintln!("[SERVER] RRQ received: filename={}, mode={}, block_size={}", filename, mode, effective_block_size);
     debug!("Calling GET handler with filename: {}", filename);
     let file_data = match handler(&filename, effective_block_size) {
@@ -430,6 +417,47 @@ async fn handle_rrq(
             return Ok(()); // Don't register transfer on error
         }
     };
+
+    // If client requested options and we support them, send OACK
+    // RFC 2347: Server must not include options the client did not request
+    if config.support_options && !options.is_empty() {
+        debug!("Sending OACK with negotiated options");
+        let mut oack_options = Vec::new();
+
+        // Build OACK with only the options the client requested
+        for (key, _value) in &options {
+            let k_lower = key.to_lowercase();
+            match k_lower.as_str() {
+                "blksize" => {
+                    // RFC 2348: server value must be ≤ client request
+                    oack_options.push(("blksize".to_string(), effective_block_size.to_string()));
+                }
+                "timeout" => {
+                    // RFC 2349: server must echo client's exact timeout value
+                    if let Ok(to) = _value.parse::<u8>() {
+                        if (1..=255).contains(&to) {
+                            oack_options.push(("timeout".to_string(), to.to_string()));
+                        }
+                    }
+                }
+                "tsize" => {
+                    // RFC 2349: For RRQ, client sends "0", server returns actual file size
+                    oack_options.push(("tsize".to_string(), file_data.len().to_string()));
+                }
+                _ => {
+                    // RFC 2347: Unsupported options should be omitted from OACK
+                }
+            }
+        }
+
+        let oack = TftpPacket::Oack { options: oack_options };
+        let oack_bytes = oack.to_bytes();
+        socket.send_to(&oack_bytes, addr).await.map_err(|e| {
+            error!("OACK SEND ERROR: {}", e);
+            TftpError::Io(e)
+        })?;
+        debug!("OACK sent successfully");
+    }
 
     // Register the transfer state
     let transfer_state = GetTransferState {
@@ -546,7 +574,15 @@ async fn handle_wrq(
 
     // Parse options
     let options_config = TftpPacket::parse_options(&options);
-    let effective_block_size = options_config.block_size();
+    // RFC 2348: Server blocksize must be ≤ client request (negotiate down only).
+    // If client requested blksize via options, use it directly (already validated
+    // to be in the 8-65464 range). config.block_size is the default for non-negotiated transfers.
+    let client_block_size = options_config.block_size();
+    let effective_block_size = if options.iter().any(|(k, _)| k.to_lowercase() == "blksize") {
+        client_block_size
+    } else {
+        config.block_size()
+    };
 
     // Check if handler is available
     let _handler = put_handler.as_ref().ok_or_else(|| {
@@ -574,16 +610,38 @@ async fn handle_wrq(
     debug!("Transfer state registered for port {}", addr.port());
 
     // Send OACK if options were requested, otherwise send ACK for block 0
+    // RFC 2347: Server must not include options the client did not request
     if !options.is_empty() && config.support_options {
         debug!("Sending OACK");
         let ack_options: Vec<(String, String)> = options
             .iter()
-            .filter_map(|(k, _v)| {
+            .filter_map(|(k, v)| {
                 let k_lower = k.to_lowercase();
                 match k_lower.as_str() {
-                    "blksize" => Some((k.clone(), effective_block_size.to_string())),
-                    "timeout" => Some((k.clone(), config.timeout_secs().to_string())),
-                    _ => None,
+                    "blksize" => {
+                        // RFC 2348: server value must be ≤ client request
+                        Some(("blksize".to_string(), effective_block_size.to_string()))
+                    }
+                    "timeout" => {
+                        // RFC 2349: server must echo client's exact timeout value
+                        if let Ok(to) = v.parse::<u8>() {
+                            if (1..=255).contains(&to) {
+                                Some(("timeout".to_string(), to.to_string()))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    "tsize" => {
+                        // RFC 2349: For WRQ, server echoes the client's tsize value
+                        Some(("tsize".to_string(), v.clone()))
+                    }
+                    _ => {
+                        // RFC 2347: Unsupported options should be omitted from OACK
+                        None
+                    }
                 }
             })
             .collect();
