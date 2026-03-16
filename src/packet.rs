@@ -72,10 +72,6 @@ impl TftpPacket {
                     put_string(&mut buf, &key);
                     put_string(&mut buf, &value);
                 }
-                // Add trailing null terminator to signal end of options (only if options exist)
-                if !options.is_empty() {
-                    buf.put_u8(0);
-                }
             }
             TftpPacket::Wrq {
                 filename,
@@ -112,8 +108,6 @@ impl TftpPacket {
                     put_string(&mut buf, key);
                     put_string(&mut buf, value);
                 }
-                // Add trailing null terminator for OACK
-                buf.put_u8(0);
             }
         }
 
@@ -220,11 +214,15 @@ impl TftpPacket {
                 tracing::debug!("[PACKET] Parsing OACK...");
                 let mut options = Vec::new();
                 let mut remaining = &buf[..];
-                loop {
+                while !remaining.is_empty() {
                     let (key, rest) = get_string(remaining)?;
                     tracing::trace!("  OACK key: '{}'", key);
                     if key.is_empty() {
                         tracing::trace!("[PACKET] OACK empty key, breaking");
+                        break;
+                    }
+                    if rest.is_empty() {
+                        tracing::trace!("[PACKET] OACK no value for key, breaking");
                         break;
                     }
                     let (value, rest) = get_string(&rest)?;

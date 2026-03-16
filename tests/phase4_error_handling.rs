@@ -13,20 +13,37 @@ use aytftp::client::TftpClient;
 use aytftp::error::{TftpError, TftpResult};
 use aytftp::server::TftpServer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
+use tokio::sync::broadcast;
 use tokio::time::timeout;
 
-/// Helper to create a TftpServer on a random port
-async fn create_test_server(
+// Atomic counter for unique test ports (start high to avoid conflicts)
+static TEST_PORT_COUNTER: AtomicU16 = AtomicU16::new(14000);
+
+/// Helper to get a unique port for each test
+fn get_unique_port() -> u16 {
+    TEST_PORT_COUNTER.fetch_add(1, Ordering::SeqCst)
+}
+
+/// Helper to start a TftpServer on a specific port and return the address
+async fn start_test_server(
     get_handler: fn(&str, u16) -> TftpResult<Vec<u8>>,
     put_handler: fn(&str, &[u8], u16) -> TftpResult<()>,
-) -> (TftpServer, SocketAddr) {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+) -> (SocketAddr, tokio::task::JoinHandle<()>, broadcast::Sender<()>) {
+    let port = get_unique_port();
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
     let server = TftpServer::new(addr)
         .with_get_handler(get_handler)
         .with_put_handler(put_handler);
+    let shutdown_tx = server.shutdown_sender();
     let actual_addr = server.requested_bind_addr();
-    (server, actual_addr)
+    let handle = tokio::spawn(async move {
+        let _ = server.serve().await;
+    });
+    // Wait for server to actually bind
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    (actual_addr, handle, shutdown_tx)
 }
 
 /// Default get handler that returns file not found
@@ -84,10 +101,10 @@ async fn test_timeout_error() {
 async fn test_file_not_found() {
     tracing::info!("Test 3: File not found error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(1) // Reduced from 2s to 1s
+        .with_timeout(1)
         .unwrap();
     
     let result = client.get_file("this_file_does_not_exist.txt").await;
@@ -109,13 +126,10 @@ async fn test_file_not_found() {
 async fn test_access_denied() {
     tracing::info!("Test 4: Access denied error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
-    tokio::spawn(async move {
-        // server.serve().await.unwrap();
-    });
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(1) // Reduced from 2s to 1s
+        .with_timeout(1)
         .unwrap();
     
     let result = client.put_file("/etc/passwd", b"malicious content").await;
@@ -139,13 +153,16 @@ async fn test_access_denied() {
 async fn test_illegal_operation_invalid_mode() {
     tracing::info!("Test 5: Illegal operation - invalid mode");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    // Use a handler that always returns illegal operation error
+    let illegal_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
+        Err(TftpError::protocol(4, "Illegal TFTP operation"))
+    };
+    let (addr, _handle, _shutdown_tx) = start_test_server(illegal_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(1) // Reduced from 2s to 1s
+        .with_timeout(1)
         .unwrap();
     
-    // Use octet mode which is valid, but server will return illegal operation
     let result = client.get_file("test.txt").await;
     
     assert!(result.is_err(), "Expected illegal operation error");
@@ -165,10 +182,14 @@ async fn test_illegal_operation_invalid_mode() {
 async fn test_unknown_opcode() {
     tracing::info!("Test 6: Unknown opcode error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    // Use a handler that returns a protocol error
+    let error_handler: fn(&str, u16) -> TftpResult<Vec<u8>> = |_filename, _block_size| {
+        Err(TftpError::protocol(0, "Unknown error"))
+    };
+    let (addr, _handle, _shutdown_tx) = start_test_server(error_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
-        .with_timeout(1) // Reduced from 2s to 1s
+        .with_timeout(1)
         .unwrap();
     
     // Server will return protocol error which simulates unknown opcode
@@ -232,7 +253,7 @@ async fn test_invalid_block_sizes() {
 async fn test_transfer_aborted() {
     tracing::info!("Test 9: Transfer aborted error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -280,7 +301,7 @@ async fn test_network_unreachable() {
 async fn test_write_to_nonexistent_directory() {
     tracing::info!("Test 11: Write to non-existent directory");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -307,7 +328,7 @@ async fn test_write_to_nonexistent_directory() {
 async fn test_empty_filename() {
     tracing::info!("Test 12: Empty filename error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -334,7 +355,7 @@ async fn test_empty_filename() {
 async fn test_filename_with_null_bytes() {
     tracing::info!("Test 13: Filename with null bytes");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -361,7 +382,7 @@ async fn test_filename_with_null_bytes() {
 async fn test_concurrent_transfer_errors() {
     tracing::info!("Test 14: Concurrent transfer errors");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     // Create multiple clients for concurrent tests with reduced timeout
     let mut client1 = TftpClient::new(addr).with_timeout(1).unwrap();
@@ -390,7 +411,7 @@ async fn test_concurrent_transfer_errors() {
 async fn test_large_file_timeout() {
     tracing::info!("Test 15: Large file transfer timeout");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1)
@@ -449,8 +470,10 @@ async fn test_invalid_timeout() {
 async fn test_shutdown_error() {
     tracing::info!("Test 17: Server shutdown error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
-    drop(_server);
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
+    // Shut down the server immediately
+    let _ = _shutdown_tx.send(());
+    tokio::time::sleep(Duration::from_millis(50)).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -474,7 +497,7 @@ async fn test_shutdown_error() {
 async fn test_disk_full_error() {
     tracing::info!("Test 18: Disk full error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -501,7 +524,7 @@ async fn test_disk_full_error() {
 async fn test_unknown_transfer_id() {
     tracing::info!("Test 19: Unknown transfer ID error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s
@@ -525,7 +548,7 @@ async fn test_unknown_transfer_id() {
 async fn test_file_already_exists() {
     tracing::info!("Test 20: File already exists error");
     
-    let (_server, addr) = create_test_server(default_get_handler, default_put_handler).await;
+    let (addr, _handle, _shutdown_tx) = start_test_server(default_get_handler, default_put_handler).await;
     
     let mut client = TftpClient::new(addr)
         .with_timeout(1) // Reduced from default to 1s

@@ -444,10 +444,14 @@ impl TftpClient {
             return Ok(Arc::clone(socket));
         }
         
-        // For simplicity, create a new socket for each operation
-        // In a real implementation, you might want to reuse sockets
-        // Bind to 127.0.0.1:0 to avoid issues with binding to all interfaces
-        let socket = UdpSocket::bind("127.0.0.1:0").await.map_err(|e| {
+        // Bind to the appropriate address family based on the server address.
+        // IPv4 servers require an IPv4 socket, IPv6 servers require an IPv6 socket.
+        let bind_addr = if self.server_addr.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        let socket = UdpSocket::bind(bind_addr).await.map_err(|e| {
             TftpError::Io(e)
         })?;
         
