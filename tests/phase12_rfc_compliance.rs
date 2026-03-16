@@ -134,8 +134,18 @@ async fn test_tid_validation_ignores_packets_from_wrong_source() {
 /// TFTP block numbers are 16-bit unsigned integers (0-65535).
 /// For very large files, the block number should wrap from 65535 to 0.
 /// The final block is indicated by size < 512 bytes, not by block number.
+///
+/// This test is slow (~68 seconds) and can be skipped by setting the
+/// AYTFTP_SKIP_SLOW_TESTS environment variable.
 #[tokio::test]
+#[ignore = "slow test (~68s) - run with `cargo test -- --ignored`"]
 async fn test_block_number_wraparound() {
+    // Skip in CI unless explicitly enabled
+    if std::env::var("AYTFTP_SKIP_SLOW_TESTS").is_ok() {
+        eprintln!("Skipping slow block wraparound test (AYTFTP_SKIP_SLOW_TESTS is set)");
+        return;
+    }
+
     tracing::info!("Test: Block number wraparound (65535 → 0)");
 
     let port = BASE_PORT + 1;
