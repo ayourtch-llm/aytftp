@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn};
 use crate::config::TftpConfig;
 use crate::error::{TftpError, TftpResult};
 use crate::packet::TftpPacket;
+use crate::socket::UdpSocketExt;
 
 /// Callback type for file read operations
 pub type GetFileHandler = Arc<dyn Fn(&str, u16) -> TftpResult<Vec<u8>> + Send + Sync>;
@@ -170,7 +171,7 @@ impl TftpServer {
         eprintln!("[SERVER] ✓ Socket bound to {}", local_addr);
         debug!("Socket bound to {}", local_addr);
 
-        let socket = Arc::new(socket);
+        let socket: Arc<dyn UdpSocketExt> = Arc::new(socket);
         let config = self.config;
         let get_handler = self.get_handler;
         let put_handler = self.put_handler;
@@ -289,7 +290,7 @@ impl Clone for TftpServer {
 /// This is a stateless handler - each packet is processed independently
 /// by looking up the transfer state from the shared transfers map.
 async fn handle_request_with_socket(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     data: &[u8],
     addr: SocketAddr,
     config: &TftpConfig,
@@ -353,7 +354,7 @@ async fn cleanup_transfer(port: u16, transfers: &Arc<Mutex<HashMap<u16, Transfer
 /// This handler initiates a GET transfer by storing state and sending the first DATA packet.
 /// Subsequent DATA packets are sent in response to ACK packets via handle_ack.
 async fn handle_rrq(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     addr: SocketAddr,
     filename: String,
     mode: String,
@@ -465,7 +466,7 @@ async fn handle_rrq(
 
 /// Send the next DATA packet for a GET transfer
 async fn send_next_data_packet(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     file_data: &[u8],
     addr: SocketAddr,
     block_num: u16,
@@ -528,7 +529,7 @@ async fn send_next_data_packet(
 /// This handler initiates a PUT transfer by storing state and sending ACK/OACK.
 /// Subsequent DATA packets are handled via handle_data.
 async fn handle_wrq(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     addr: SocketAddr,
     filename: String,
     mode: String,
@@ -621,7 +622,7 @@ async fn handle_wrq(
 /// This receives DATA packets and stores them in the transfer state.
 /// When the last packet is received, it calls the PUT handler.
 async fn handle_data(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     addr: SocketAddr,
     block: u16,
     data: Vec<u8>,
@@ -721,7 +722,7 @@ async fn handle_data(
 /// Handle Ack packet (for GET transfers)
 /// This receives ACK packets and sends the next DATA packet.
 async fn handle_ack(
-    socket: &UdpSocket,
+    socket: &dyn UdpSocketExt,
     addr: SocketAddr,
     block: u16,
     _config: &TftpConfig,

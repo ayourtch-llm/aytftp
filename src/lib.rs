@@ -55,6 +55,7 @@ pub mod server;
 pub mod client;
 pub mod error;
 pub mod config;
+pub mod socket;
 
 pub use error::{TftpError, TftpResult};
 pub use config::TftpConfig;

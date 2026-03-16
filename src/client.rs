@@ -3,6 +3,7 @@
 //! TFTP Client implementation
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
@@ -11,6 +12,7 @@ use tracing::{debug, error, info, warn};
 use crate::config::TftpConfig;
 use crate::error::{TftpError, TftpResult};
 use crate::packet::TftpPacket;
+use crate::socket::UdpSocketExt;
 
 /// TFTP Client
 ///
@@ -23,8 +25,9 @@ pub struct TftpClient {
     server_addr: SocketAddr,
     /// Client configuration
     config: TftpConfig,
-    /// Local UDP socket
-    socket: Option<UdpSocket>,
+    /// Local UDP socket (can be None, created on demand, or set via with_socket)
+    #[allow(dead_code)]
+    socket: Option<Arc<dyn UdpSocketExt>>,
 }
 
 impl TftpClient {
@@ -58,6 +61,12 @@ impl TftpClient {
     /// Enable or disable option negotiation support
     pub fn with_support_options(mut self, support: bool) -> Self {
         self.config.support_options = support;
+        self
+    }
+
+   /// Set a custom socket for testing (e.g., for packet loss simulation)
+    pub fn with_socket(mut self, socket: Arc<dyn UdpSocketExt>) -> Self {
+        self.socket = Some(socket);
         self
     }
 
@@ -384,7 +393,12 @@ impl TftpClient {
     }
 
     /// Get or create the UDP socket
-    async fn get_socket(&self) -> TftpResult<UdpSocket> {
+    async fn get_socket(&self) -> TftpResult<Arc<dyn UdpSocketExt>> {
+        // If socket is already set (e.g., via with_socket for testing), return a clone
+        if let Some(ref socket) = self.socket {
+            return Ok(Arc::clone(socket));
+        }
+        
         // For simplicity, create a new socket for each operation
         // In a real implementation, you might want to reuse sockets
         // Bind to 127.0.0.1:0 to avoid issues with binding to all interfaces
@@ -395,13 +409,13 @@ impl TftpClient {
         let local_addr = socket.local_addr()?;
         debug!("Socket bound to {}", local_addr);
         
-        Ok(socket)
+        Ok(Arc::new(socket))
     }
 
     /// Send data packets
     async fn send_data(
         &self,
-        socket: &UdpSocket,
+        socket: &Arc<dyn UdpSocketExt>,
         data: &[u8],
         effective_block_size: u16,
         mut current_block: u16,
